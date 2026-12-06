@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {strictJSON,validateScan,passwordHash,verifyPassword,sameSecret,encryptReport,decryptReport} from '../cloudflare/security.mjs';
+import {strictJSON,validateScan,passwordHash,verifyPassword,sameSecret,hex,unhex,encryptReport,decryptReport} from '../cloudflare/security.mjs';
 test('versioned password hashes require the correct independent pepper and retain legacy verification',async()=>{
  const password='a-long-test-password',salt='11'.repeat(16),pepper='p'.repeat(48);
  const legacy=await passwordHash(password,salt),modern=await passwordHash(password,salt,pepper);
@@ -37,6 +37,26 @@ test('R2 report encryption binds both owner and report identity and detects tamp
  assert.deepEqual(await decryptReport(key,'owner','report-1',encoded),data);
  await assert.rejects(decryptReport(key,'other-owner','report-1',encoded));
  await assert.rejects(decryptReport(key,'owner','report-2',encoded));
- const value=JSON.parse(encoded);value.ct=(value.ct[0]==='0'?'1':'0')+value.ct.slice(1);
- await assert.rejects(decryptReport(key,'owner','report-1',JSON.stringify(value)));
+ const value=JSON.parse(encoded);
+ assert.equal(value.v,2);
+ assert.equal(value.kem.length,2176);
+ assert.equal(value.sig.length,9254);
+ await assert.rejects(decryptReport('cd'.repeat(32),'owner','report-1',encoded));
+ for(const field of ['kem','iv','ct','sig']){
+  const changed={...value,[field]:(value[field][0]==='0'?'1':'0')+value[field].slice(1)};
+  await assert.rejects(decryptReport(key,'owner','report-1',JSON.stringify(changed)),/Invalid report signature/);
+ }
+});
+
+test('v1 AES-GCM records remain readable',async()=>{
+ const secret='ab'.repeat(32);
+ const key=await crypto.subtle.importKey('raw',unhex(secret),'AES-GCM',false,['encrypt']);
+ const iv=new Uint8Array(12);
+ const encode=new TextEncoder();
+ const ct=await crypto.subtle.encrypt({
+  name:'AES-GCM',iv,additionalData:encode.encode('owner\0legacy-id'),
+ },key,encode.encode('{"result":"old report"}'));
+ const record=JSON.stringify({v:1,iv:hex(iv),ct:hex(ct)});
+ assert.deepEqual(await decryptReport(secret,'owner','legacy-id',record),{result:'old report'});
+ await assert.rejects(decryptReport(secret,'other-owner','legacy-id',record));
 });

@@ -73,7 +73,12 @@ The Worker needs three independent secrets:
 
 - `QRS_API_KEY_PEPPER`: at least 32 random bytes encoded as text.
 - `QRS_LLAMA_API_TOKEN`: a separate random text secret, at least 32 bytes.
-- `QRS_REPORT_KEY`: a 32-byte AES key encoded as 64 hexadecimal characters.
+- `QRS_REPORT_KEY`: a 32-byte secret encoded as 64 hexadecimal characters. New
+  JSON records use AES-256-GCM with a fresh ML-KEM-768 shared secret and an
+  ML-DSA-87 envelope signature. HKDF derives distinct KEM and signing key seeds
+  from this secret. Existing v1 AES-GCM records remain readable with the same
+  secret. Keep it available for both formats, and only roll back to a Worker
+  version that can read v2 after any v2 records have been written.
 
 Back up these secrets securely. Changing the report key without migrating
 existing encrypted objects makes those reports unreadable. D1's managed
@@ -305,7 +310,7 @@ scan credit, two attempts/user/day and ten global attempts/day. Input and output
 PHF gates use bounded local instruction checks and OpenAI moderation; filtering
 failure blocks delivery and refunds the reservation. No image is generated just
 by saving or changing a theme. Name/performance edits retain art; appearance
-changes clear it. Image blobs and profile JSON use owner-bound AES-GCM encryption.
+changes clear it. Image blobs use owner-bound AES-GCM. Profile JSON uses the signed report envelope.
 Old/deleted/expired illustrations are removed by scheduled cleanup; maximum image
 retention is 90 days. Do not alter QRS_REPORT_KEY without an encryption migration.
 

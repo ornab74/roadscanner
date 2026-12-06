@@ -225,7 +225,7 @@ test('public homepage requires signed CSRF, shares cached OpenAI preview, and ne
   r=await f.request('/api/home/preview',{method:'POST',headers,body:JSON.stringify({latitude:40.758,longitude:-73.9855})});assert.equal(r.status,200);assert.equal((await r.json()).cached,true);assert.equal(calls,1);assert.equal(weatherCalls,1);
   r=await f.request('/api/home/preview',{method:'POST',headers,body:JSON.stringify({latitude:51.5,longitude:-.1})});assert.equal(r.status,200);assert.equal(calls,2);assert.equal(weatherCalls,2);
   const caches=(await f.DB.prepare('SELECT model,payload FROM public_home_previews').all()).results;assert.equal(caches.length,2);
-  for(const row of caches){assert.match(row.model,/^weather:[a-f0-9]{64}$/);assert.deepEqual(Object.keys(JSON.parse(row.payload)).sort(),['ct','iv','v']);assert.ok(!row.payload.includes('temperature_c'));}
+  for(const row of caches){assert.match(row.model,/^weather:[a-f0-9]{64}$/);const envelope=JSON.parse(row.payload);assert.equal(envelope.v,2);assert.deepEqual(Object.keys(envelope).sort(),['ct','iv','kem','sig','v']);assert.ok(!row.payload.includes('temperature_c'));}
   assert.equal((await f.DB.prepare('SELECT credits FROM accounts WHERE user_id=?').bind('owner').first()).credits,2);
  }finally{globalThis.fetch=original;f.close();}
 });

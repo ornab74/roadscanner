@@ -1,3 +1,5 @@
+import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
+import { ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
 import { boundedBody } from './internal-auth.mjs';
 const enc = new TextEncoder();
 export const hex = b => Array.from(new Uint8Array(b), x => x.toString(16).padStart(2,'0')).join('');
@@ -109,20 +111,86 @@ export function validateScan(raw) {
   if(!['en','zh','hi','es','fr','ar','bn','pt','ru','ur','id','de','ja','sw'].includes(scan.language))throw new Error('Unsupported language');
   return scan;
 }
-async function reportKey(secret) {
-  const bytes=unhex(secret);if(bytes.length!==32)throw new Error('Invalid report encryption key');
-  return crypto.subtle.importKey('raw',bytes,'AES-GCM',false,['encrypt','decrypt']);
+const MAX_REPORT_BYTES = 262144;
+const REPORT_SUITE = 'QRS report v2 / AES-256-GCM / ML-KEM-768 / ML-DSA-87';
+
+function reportSecret(secret) {
+  const bytes = unhex(secret);
+  if (bytes.length !== 32) throw new Error('Invalid report encryption key');
+  return bytes;
 }
-export async function encryptReport(secret,owner,id,value) {
-  const iv=crypto.getRandomValues(new Uint8Array(12));
-  const data=enc.encode(JSON.stringify(value));
-  if(data.length>262144)throw new Error('Report too large');
-  const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(`${owner}\0${id}`)},await reportKey(secret),data);
-  return JSON.stringify({v:1,iv:hex(iv),ct:hex(ct)});
+
+function aesKey(bytes, operation) {
+  return crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, [operation]);
 }
-export async function decryptReport(secret,owner,id,encoded) {
-  if(encoded.length>600000)throw new Error('Report too large');
-  const e=JSON.parse(encoded);if(e.v!==1)throw new Error('Unknown report version');
-  const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv:unhex(e.iv),additionalData:enc.encode(`${owner}\0${id}`)},await reportKey(secret),unhex(e.ct));
+
+async function reportKeys(secret) {
+  const root = await crypto.subtle.importKey('raw', reportSecret(secret), 'HKDF', false, ['deriveBits']);
+  const deriveSeed = async (purpose, bits) => new Uint8Array(await crypto.subtle.deriveBits({
+    name: 'HKDF', hash: 'SHA-256', salt: enc.encode(REPORT_SUITE), info: enc.encode(purpose),
+  }, root, bits));
+  const [kemSeed, signingSeed] = await Promise.all([
+    deriveSeed('encapsulation key pair', 512),
+    deriveSeed('signing key pair', 256),
+  ]);
+  return { kem: ml_kem768.keygen(kemSeed), signing: ml_dsa87.keygen(signingSeed) };
+}
+
+function reportContext(owner, id, envelope) {
+  return [REPORT_SUITE, owner, id, envelope.kem, envelope.iv];
+}
+
+function signedReport(context, ciphertext) {
+  return enc.encode(JSON.stringify([...context, ciphertext]));
+}
+
+function reportField(value, length) {
+  if (typeof value !== 'string' || value.length !== 2 * length) throw new Error('Invalid report envelope');
+  return unhex(value);
+}
+
+export async function encryptReport(secret, owner, id, value) {
+  const data = enc.encode(JSON.stringify(value));
+  if (data.length > MAX_REPORT_BYTES) throw new Error('Report too large');
+
+  const { kem, signing } = await reportKeys(secret);
+  const { cipherText, sharedSecret } = ml_kem768.encapsulate(kem.publicKey);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const envelope = { v: 2, kem: hex(cipherText), iv: hex(iv) };
+  const context = reportContext(owner, id, envelope);
+  const ct = hex(await crypto.subtle.encrypt({
+    name: 'AES-GCM', iv, additionalData: enc.encode(JSON.stringify(context)),
+  }, await aesKey(sharedSecret, 'encrypt'), data));
+  const sig = hex(ml_dsa87.sign(signedReport(context, ct), signing.secretKey));
+  return JSON.stringify({ ...envelope, ct, sig });
+}
+
+export async function decryptReport(secret, owner, id, encoded) {
+  if (encoded.length > 600000) throw new Error('Report too large');
+  const envelope = JSON.parse(encoded);
+  const iv = reportField(envelope.iv, 12);
+  if (typeof envelope.ct !== 'string' || envelope.ct.length < 32 ||
+      envelope.ct.length > 2 * (MAX_REPORT_BYTES + 16)) throw new Error('Invalid report envelope');
+
+  let key, aad;
+  if (envelope.v === 1) {
+    key = await aesKey(reportSecret(secret), 'decrypt');
+    aad = enc.encode(`${owner}\0${id}`);
+  } else if (envelope.v === 2) {
+    const kemCiphertext = reportField(envelope.kem, ml_kem768.lengths.cipherText);
+    const signature = reportField(envelope.sig, ml_dsa87.lengths.signature);
+    const context = reportContext(owner, id, envelope);
+    const { kem, signing } = await reportKeys(secret);
+    if (!ml_dsa87.verify(signature, signedReport(context, envelope.ct), signing.publicKey)) {
+      throw new Error('Invalid report signature');
+    }
+    key = await aesKey(ml_kem768.decapsulate(kemCiphertext, kem.secretKey), 'decrypt');
+    aad = enc.encode(JSON.stringify(context));
+  } else {
+    throw new Error('Unknown report version');
+  }
+  const plaintext = await crypto.subtle.decrypt({
+    name: 'AES-GCM', iv, additionalData: aad,
+  }, key, unhex(envelope.ct));
   return JSON.parse(new TextDecoder().decode(plaintext));
 }
