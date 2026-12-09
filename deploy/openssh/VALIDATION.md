@@ -82,8 +82,11 @@ an adjusted target path. No test command installs a daemon.
   external model APIs, logs, backups or operators.
 - Production readiness across every upstream platform/build option.
 - Independent cryptographic review or security certification.
-- Operation of the proposed encrypted booklet layer, which remains a design.
+- Operation of the separate encrypted booklet research layer. Its later
+  application-prototype checks are documented in
+  `research/palette-pq/README.md`; they are not part of these SSH tests.
 
 Production rollout requires the operator's target configuration, verified host
 identity, key enrollment, recovery plan and a fresh connection check on that
-actual path. See `README.md` for the staged procedure.
+actual path. See `docs/post-quantum-ssh.md` and the patched fork's
+`contrib/roadscanner-pq/README.md` for the staged procedure.

@@ -1,9 +1,38 @@
-# Encrypted job booklets — proposed application layer
+# Encrypted job booklets — requirements and research implementation
 
-**Status: design requirements, not implemented or cryptographically reviewed.**
-The OpenSSH fork supplies transport policy. This document records the separate
-application protection needed if jobs must remain confidential and authorized
-through queues, storage, relays, backups or delayed execution.
+**Status: a bounded experimental implementation now exists; production
+integration and independent cryptographic review remain outstanding.**
+The [Palette PQ research guide](../research/palette-pq/README.md) describes the
+implemented suite, API, tests, local demo, and offline colorized surface.
+The OpenSSH fork supplies separate transport policy. This document preserves
+the broader application requirements for confidentiality and authorization
+through queues, storage, relays, backups, or delayed execution.
+
+## Implemented scope
+
+The isolated prototype in `cloudflare/pq-booklets.mjs` implements ML-KEM-1024,
+HKDF-SHA-512, independently derived AES-256-GCM record keys, and mandatory
+ML-DSA-87 **and** SLH-DSA-SHA2-256s signatures. One booklet belongs to one enrolled
+palette/recipient. Its palette and typed job manifest are encrypted; equal-size
+records are padded into bounded power-of-two buckets. Complete authentication
+and policy validation precede plaintext release.
+
+The research adapter adds local SQLite acceptance state and an unsigned model
+proposal parser. The demo uses synthetic payloads and temporary keys; it does
+not execute jobs, contact a model, change deployed reports, or modify SSH.
+Distinct keys in one demo process are not evidence of independent hardware
+custody. This new protocol design is not a new primitive, a proof of greater
+security, or a claim that similar constructions do not exist elsewhere.
+
+| Requirement | Current evidence / remaining work |
+| --- | --- |
+| Canonical bounded format and complete-bundle authentication | Implemented and tested locally |
+| Wrong key, altered records/context, palette/scope/expiry rejection | Implemented, including re-signed ciphertext cases reaching AEAD rejection |
+| Independent recipient and producer identities | Separate keys implemented; production registry, rotation, and custody remain external |
+| Replay handling | Atomic local SQLite claims survive reopen; rollback, replication, and execution recovery remain unsolved |
+| LLM boundary | Narrow unsigned proposal adapter implemented; no model/network integration |
+| Hardware and entropy claims | No hardware integration; a measurement/validation specification is required |
+| Production execution and protocol assurance | No executor or deployed endpoint; independent review and integration work remain required |
 
 ## Objective and boundary
 
@@ -25,20 +54,21 @@ would require a different computation/trust model, not an extra encoding step.
 | --- | --- | --- |
 | Network transport | Reviewed OpenSSH | Required negotiated PQ KEX, peer authentication and AEAD |
 | Recipient enrollment | Operator-controlled trust registry | Keys are bound to the intended service and epoch |
-| Object encryption | Maintained envelope/streaming implementation selected after review | One defined wire format and unique key/nonce pairs |
+| Object encryption | Experimental bounded envelope over maintained primitives; production selection remains open | One defined wire format and unique key/nonce pairs |
 | Producer authentication | Separate signing authority | A valid ciphertext alone cannot authorize a job |
 | Authorization | Deterministic policy service | Intended recipient, scope, expiry and operation are allowed |
 | Assembly | Bounded staging service | Complete authenticated bundle before execution |
-| Replay/idempotency | Durable transactional ledger | A consumed operation cannot run again after recovery |
+| Replay/idempotency | Durable transactional ledger plus operation-specific recovery | A previously accepted operation is not repeated within the defined surviving state and recovery model |
 | Execution | Restricted service identity | Allowlisted typed operations with explicit resource limits |
 | Audit | Separate log service/key | Decisions and identifiers without sensitive plaintext |
 
 ## Format requirements
 
-Prefer an existing maintained encrypted-object or streaming-AEAD format that
-can satisfy these requirements. Selecting that implementation and its exact
-KEM/KDF/signature composition remains an explicit design decision. No new
-handshake, combiner or security level is claimed by this document.
+The research guide specifies the implemented experimental wire format and exact
+KEM/KDF/signature composition. Production selection must still compare an
+existing maintained encrypted-object or streaming-AEAD format against these
+requirements. No new handshake, KEM combiner, or established security level is
+claimed by this document.
 
 The authenticated manifest must bind a protocol/version, opaque booklet ID,
 producer identity, recipient identity/key epoch, operation type, authorized
@@ -112,19 +142,19 @@ envelope, and `ColorSync.sample()` assigns `entropy_norm` a constant `1.0`.
 Those fields are not a measured min-entropy estimate. The existing Worker
 derives KEM/signing key pairs from one retained report root; that is a
 different custody boundary from an independent producer and recipient.
-These source observations motivate explicit keys and policy boundaries in a
-future booklet layer; they do not identify a deployed disclosure mechanism.
+These source observations motivated explicit keys and policy boundaries in the
+experimental booklet layer; they do not identify a deployed disclosure mechanism.
 
-## Required acceptance work before implementation is activated
+## Required acceptance work before production activation
 
-1. Select a maintained implementation and document its exact algorithm suite,
-   interoperable format, threat model and key ownership.
+1. Review the experimental implementation against maintained format alternatives;
+   establish interoperability, a full threat model, and production key ownership.
 2. Demonstrate rejection of altered content/context, wrong recipients and
    unauthorized/revoked producers before any execution.
 3. Exercise missing/reordered/duplicate/appended/cross-booklet records and
    truncated bundles against the selected format's intended semantics.
-4. Test retries, restarts and cloned state for nonce allocation safety and
-   replay/idempotency behavior.
+4. Extend current local reopen/replay tests to retries, crashes, restored/cloned
+   state, and application-specific nonce/replay/idempotency guarantees.
 5. Bound incomplete bundles, record sizes, total work, memory and storage.
 6. Confirm that models, telemetry, temporary files and audit records receive
    only their explicitly permitted nonsecret data.
@@ -135,4 +165,6 @@ ML-KEM establishes shared secrets and ML-DSA authenticates signed messages;
 neither by itself specifies this application workflow. Parameter names such
 as ML-KEM-1024 are not interchangeable SSH algorithm identifiers. See
 [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) and
-[FIPS 204](https://csrc.nist.gov/pubs/fips/204/final).
+[FIPS 204](https://csrc.nist.gov/pubs/fips/204/final). The prototype's additional
+hash-based signature family is specified in
+[FIPS 205](https://csrc.nist.gov/pubs/fips/205/final).

@@ -159,11 +159,14 @@ evidence of the algorithms used by a live connection.
 
 ## Further application protection
 
-The [encrypted booklet design](pq-booklets-design.md) specifies a separate
-future layer: typed authenticated jobs, independent key custody, complete
-bundle validation and persistent replay/idempotency controls. It remains
-unimplemented. LLMs, palette labels and proposed quantum hardware do not
-replace reviewed cryptography or authorize commands.
+The [encrypted booklet design](pq-booklets-design.md) now has a separate
+[experimental application prototype](../research/palette-pq/README.md):
+independently enrolled palette compartments, ML-KEM-1024, per-record AES-GCM
+keys, mandatory lattice-based and hash-based signatures, complete bundle
+validation, and a persistent acceptance ledger. It is not part of the SSH
+protocol or deployed report path. The local model adapter accepts only an
+unsigned typed proposal; trusted policy and cryptographic checks still govern
+acceptance. No physical quantum device has been connected or evaluated.
 
 SSH encryption protects transport. A service executing plaintext still has
 access to it. This change does not alter cloud-panel/API, database, model
