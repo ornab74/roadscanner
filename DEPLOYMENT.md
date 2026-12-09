@@ -1,5 +1,9 @@
 # Roadscanner production deployment
 
+Administrative SSH is a separate transport boundary. See the
+[post-quantum SSH guide](docs/post-quantum-ssh.md) for the explicit connection
+policy, tested OpenSSH development fork, and staged server rollout.
+
 For the Worker/D1/R2/Containers release at `ride.qroadscan.com`, use the
 [Cloudflare deployment guide](cloudflare/DEPLOYMENT.md). The initial release
 supports English TinyLlama assessments and keeps payments disabled. Legacy
