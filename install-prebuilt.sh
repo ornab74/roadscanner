@@ -5,10 +5,15 @@ set -Eeuo pipefail
 # image while retaining the full hardened host, secret, PQ, and Cloudflare
 # setup implemented by docker-install.sh.
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-export PREBUILT_IMAGE="${PREBUILT_IMAGE:-graylanjanulis/roadscanner:latest}"
+PREBUILT_IMAGE="${PREBUILT_IMAGE:-}"
+
+[[ "$PREBUILT_IMAGE" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]] || {
+  printf 'error: PREBUILT_IMAGE must be an independently verified name@sha256 digest\n' >&2
+  exit 1
+}
+export PREBUILT_IMAGE
 
 printf 'Roadscanner prebuilt-image installer\n'
-printf 'Image requested: %s\n' "$PREBUILT_IMAGE"
-printf 'The installer will pull it and pin this deployment to its resolved digest.\n\n'
+printf 'Verified image requested: %s\n\n' "$PREBUILT_IMAGE"
 
 exec bash "$SCRIPT_DIR/docker-install.sh" "$@"
