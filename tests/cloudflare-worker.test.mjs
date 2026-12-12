@@ -154,7 +154,7 @@ test('Worker scans charge once, replay stored ciphertext, and restrict report ow
   assert.equal((await f.request('/api/reports/'+result.report_id,{headers:{Authorization:'Bearer '+f.key}})).status,200);
  }finally{f.close();}
 });
-test('Worker failures refund once and reject unavailable models before charging',async()=>{
+test('Worker rejects unavailable models before charging and retains provider-consuming debits',async()=>{
  const f=await fixture();try{
   const options={method:'POST',headers:{Authorization:'Bearer '+f.key,'Content-Type':'application/json','Idempotency-Key':'failed-request-0001'},body:JSON.stringify({...scene,model:'openai'})};
   assert.equal((await f.request('/api/v1/scans',options)).status,503);assert.equal(f.calls(),0);
@@ -163,10 +163,10 @@ test('Worker failures refund once and reject unavailable models before charging'
   options.headers['Content-Type']='application/json';options.body='x'.repeat(32769);
   assert.equal((await f.request('/api/v1/scans',options)).status,413);
   f.setFailure(true);options.body=JSON.stringify(scene);
-  assert.equal((await f.request('/api/v1/scans',options)).status,503);
+  const failed=await f.request('/api/v1/scans',options);assert.equal(failed.status,503);assert.deepEqual((({credit_refunded,credits_used})=>({credit_refunded,credits_used}))(await failed.json()),{credit_refunded:false,credits_used:1});
   assert.equal((await f.request('/api/v1/scans',options)).status,409);
-  assert.equal((await f.DB.prepare("SELECT credits FROM accounts WHERE user_id='owner'").first()).credits,2);
-  assert.equal((await f.DB.prepare('SELECT count(*) AS n FROM credit_ledger').first()).n,2);
+  assert.equal((await f.DB.prepare("SELECT credits FROM accounts WHERE user_id='owner'").first()).credits,1);
+  assert.equal((await f.DB.prepare('SELECT count(*) AS n FROM credit_ledger').first()).n,1);
   assert.equal((await f.request('/billing/checkout',{method:'POST'})).status,503);
  }finally{f.close();}
 });
@@ -259,26 +259,27 @@ test('Grok homepage selects xAI only and keeps uncached original reading fields'
  }finally{globalThis.fetch=original;f.close();}
 });
 
-test('visual route analysis requires session and CSRF, charges once, replays and refunds failures',async()=>{
+test('visual route analysis requires session and CSRF, replays successes and charges provider-consuming failures',async()=>{
  const f=await fixture(),original=globalThis.fetch;f.env.OPENAI_API_KEY='test-openai';f.env.ROUTE_MODEL='gpt-6-luna';let calls=0,broken=false,contextOnly=false;
  const mapBounds={north:40.8,south:40.7,east:-73.9,west:-74.1};
  const image='data:image/png;base64,'+pngHeader().toString('base64');
  const input={start:{latitude:40.75,longitude:-74},destination:{latitude:40.7515,longitude:-74},mode:'walking',notes:'Test',map:{image,width:800,height:600,bounds:mapBounds},context_images:[]};
  globalThis.fetch=async(url,options)=>{if(imageryResponse(url))return imageryResponse(url);if(url.startsWith('https://api.met.no/'))return new Response('',{status:503});calls++;if(broken)throw Error('fixture provider failure');const b=JSON.parse(options.body),facts=JSON.parse(b.input[0].content[0].text);return Response.json({status:'completed',model:'gpt-6-luna',output:[{content:[{type:'output_text',text:JSON.stringify({status:contextOnly?'needs_context':'proposal',summary:'Visual proposal.',endpoint_guidance:[],limitations:['No verified navigation.'],segments:contextOnly?[]:[{id:0,street:'Test',instruction:'Proposed path.',risk_score:null,risk_reason:'Unknown.',evidence:'uncertain',points:[facts.start_pixel,facts.destination_pixel]}]})}]}]});};
  try{
+  await f.DB.prepare("UPDATE accounts SET credits=5 WHERE user_id='owner'").run();
   const origin={'Origin':'https://example.test','Content-Type':'application/json'};
   let r=await f.request('/auth/login',{method:'POST',headers:origin,body:JSON.stringify({email:'owner@example.test',password:'test-password-1234'})});const session=r.headers.get('Set-Cookie').split(';')[0];
   const csrf=await f.request('/api/home/csrf'),token=(await csrf.json()).csrf_token,cookie=session+'; '+csrf.headers.get('Set-Cookie').split(';')[0];
   const headers={...origin,Cookie:cookie,'X-CSRF-Token':token,'Idempotency-Key':'visual-test-request-1234'};
   r=await f.request('/api/route/analyze',{method:'POST',headers:{...headers,'X-CSRF-Token':'bad'},body:JSON.stringify(input)});assert.equal(r.status,403);assert.equal(calls,0);
-  r=await f.request('/api/route/analyze',{method:'POST',headers,body:JSON.stringify(input)});assert.equal(r.status,200);const report=await r.json();assert.equal(report.provenance.routing_engine,false);assert.equal((await f.DB.prepare('SELECT credits FROM accounts WHERE user_id=?').bind('owner').first()).credits,1);
+  r=await f.request('/api/route/analyze',{method:'POST',headers,body:JSON.stringify(input)});assert.equal(r.status,200);const report=await r.json();assert.equal(report.provenance.routing_engine,false);assert.equal((await f.DB.prepare('SELECT credits FROM accounts WHERE user_id=?').bind('owner').first()).credits,4);
   r=await f.request('/api/route/analyze',{method:'POST',headers,body:JSON.stringify(input)});assert.equal(r.status,200);assert.equal(r.headers.get('Idempotent-Replay'),'true');assert.equal(calls,1);assert.ok(![...f.objects.values()].join('').includes(image));
-  broken=true;r=await f.request('/api/route/analyze',{method:'POST',headers:{...headers,'Idempotency-Key':'visual-failed-request-1234'},body:JSON.stringify(input)});assert.equal(r.status,503);const failed=await r.json();assert.equal(failed.failure.stage,'visual_model');assert.equal(failed.failure.reason,'unexpected_failure');assert.ok(!JSON.stringify(failed).includes('fixture provider failure'));assert.equal((await f.DB.prepare('SELECT credits FROM accounts WHERE user_id=?').bind('owner').first()).credits,1);
+  broken=true;r=await f.request('/api/route/analyze',{method:'POST',headers:{...headers,'Idempotency-Key':'visual-failed-request-1234'},body:JSON.stringify(input)});assert.equal(r.status,503);const failed=await r.json();assert.equal(failed.failure.stage,'visual_model');assert.equal(failed.failure.reason,'unexpected_failure');assert.equal(failed.credit_refunded,false);assert.equal(failed.credits_used,1);assert.ok(!JSON.stringify(failed).includes('fixture provider failure'));assert.equal((await f.DB.prepare('SELECT credits FROM accounts WHERE user_id=?').bind('owner').first()).credits,3);
   broken=false;contextOnly=true;
-  r=await f.request('/api/route/analyze',{method:'POST',headers:{...headers,'Idempotency-Key':'visual-context-request-1234'},body:JSON.stringify(input)});assert.equal(r.status,200);assert.equal((await r.json()).scan_credit_refunded,true);assert.equal((await f.DB.prepare('SELECT credits FROM accounts WHERE user_id=?').bind('owner').first()).credits,1);assert.equal(f.objects.size,1);
+  r=await f.request('/api/route/analyze',{method:'POST',headers:{...headers,'Idempotency-Key':'visual-context-request-1234'},body:JSON.stringify(input)});assert.equal(r.status,200);const context=await r.json();assert.equal(context.scan_credit_refunded,false);assert.equal(context.credits_used,1);assert.equal((await f.DB.prepare('SELECT credits FROM accounts WHERE user_id=?').bind('owner').first()).credits,2);assert.equal(f.objects.size,1);
   contextOnly=false;f.env.ROUTE_ROAD_TRACE='true';const modelFetch=globalThis.fetch;globalThis.fetch=async(url,options)=>url.startsWith('https://tiles.openfreemap.org/')?new Response('',{status:503}):modelFetch(url,options);
-  r=await f.request('/api/route/analyze',{method:'POST',headers:{...headers,'Idempotency-Key':'visual-road-source-failure-1234'},body:JSON.stringify(input)});assert.equal(r.status,200);const alignment=await r.json();assert.equal(alignment.scan_credit_refunded,true);assert.equal(alignment.alignment_failure.code,'source_unavailable');assert.deepEqual(alignment.segments,[]);
-  const retained=await f.DB.prepare('SELECT status,response_json FROM api_requests WHERE id=?').bind(alignment.operation_id).first();assert.equal(retained.status,'refunded');assert.deepEqual(JSON.parse(retained.response_json),{error:'route_alignment_failed',failure:{operation_id:alignment.operation_id,stage:'road_alignment',reason:'source_unavailable'}});assert.equal((await f.DB.prepare('SELECT credits FROM accounts WHERE user_id=?').bind('owner').first()).credits,1);assert.equal(f.objects.size,1);
+  r=await f.request('/api/route/analyze',{method:'POST',headers:{...headers,'Idempotency-Key':'visual-road-source-failure-1234'},body:JSON.stringify(input)});assert.equal(r.status,200);const alignment=await r.json();assert.equal(alignment.scan_credit_refunded,false);assert.equal(alignment.credits_used,1);assert.equal(alignment.alignment_failure.code,'source_unavailable');assert.deepEqual(alignment.segments,[]);
+  const retained=await f.DB.prepare('SELECT status,response_json,billable_started_at FROM api_requests WHERE id=?').bind(alignment.operation_id).first();assert.equal(retained.status,'refunded');assert.ok(Number.isInteger(retained.billable_started_at));assert.deepEqual(JSON.parse(retained.response_json),{error:'route_alignment_failed',failure:{operation_id:alignment.operation_id,stage:'road_alignment',reason:'source_unavailable'}});assert.equal((await f.DB.prepare('SELECT credits FROM accounts WHERE user_id=?').bind('owner').first()).credits,1);assert.equal(f.objects.size,1);
  }finally{globalThis.fetch=original;f.close();}
 });
 

@@ -97,6 +97,8 @@ These files must not be printed in logs, committed, or included in Docker contex
 ## Validate before routing the domain
 
 1. Apply migrations and verify the actual D1 credit invariants.
+   Apply `0022_billable_work_accounting.sql` before deploying the Worker that
+   reads `billable_started_at`; omitted markers from an older Worker fail closed.
 2. Verify the model checksum, container readiness, signed inference requests,
    and signed responses with the real model.
 3. Use an isolated staging Worker with separate secrets/storage and test login, origin/CSRF
@@ -199,10 +201,10 @@ Session-only endpoints:
   query/result cache; apply migration `0006_geocode_cache.sql` first.
 - `POST /api/route/analyze`: signed browser CSRF cookie/header, exact Origin,
   bounded image payload, six calls per user/hour and sixty globally/hour.
-  A returned route proposal costs one application credit. A valid
-  `needs_context` response returns the credit and is not saved as a completed
-  route. Provider/schema failures also refund exactly once. Provider API usage
-  can still be incurred even when the application credit is returned.
+  An admitted route attempt costs one application credit once provider work
+  starts. A valid `needs_context` response is not saved as a completed route,
+  but it retains that debit, as do provider/schema failures after work starts.
+  Only failures before billable work begins refund the reservation.
   Idempotency keys prevent repeated charges; interrupted requests can be checked
   with the same key. The existing API reservation expiry/recovery applies.
 - `GET /api/route/models`: authenticated provider model metadata only.
@@ -307,8 +309,9 @@ rejected by the road-route handler rather than receiving road GPS instructions.
 `GARAGE_IMAGE_MODEL=gpt-image-2` was verified in the configured account's model
 catalog and exercised with an actual generated image. Images use one existing
 scan credit, two attempts/user/day and ten global attempts/day. Input and output
-PHF gates use bounded local instruction checks and OpenAI moderation; filtering
-failure blocks delivery and refunds the reservation. No image is generated just
+  PHF gates use bounded local instruction checks and OpenAI moderation; filtering
+  failure blocks delivery. A pre-generation rejection refunds, while generation
+  or output-filter failure consumes the reservation. No image is generated just
 by saving or changing a theme. Name/performance edits retain art; appearance
 changes clear it. Image blobs use owner-bound AES-GCM. Profile JSON uses the signed report envelope.
 Old/deleted/expired illustrations are removed by scheduled cleanup; maximum image
