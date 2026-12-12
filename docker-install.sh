@@ -3,12 +3,12 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 umask 077
 
-# Roadscanner hardened installer - main branch edition
+# Roadscanner hardened installer
 #
 # Design goals:
 #   * rootless Docker under a dedicated non-sudo service account
 #   * immutable source checkout under /srv, never /root
-#   * main-branch-only deployment pinned to the fetched origin/main commit
+#   * deployment from an independently selected immutable Git commit
 #   * secrets never echoed or written to installer logs
 #   * credentials encrypted at rest with systemd-creds
 #       - TPM2 when available and usable
@@ -21,7 +21,7 @@ umask 077
 
 SERVICE_USER="${SERVICE_USER:-roadscanner}"
 REPO_URL="${REPO_URL:-https://github.com/ornab74/roadscanner.git}"
-REF="${REF:-main}"
+EXPECTED_COMMIT="${EXPECTED_COMMIT:-}"
 APP_DIR="${APP_DIR:-/srv/roadscanner}"
 CONFIG_DIR="${CONFIG_DIR:-/etc/roadscanner}"
 CRED_DIR="${CRED_DIR:-$CONFIG_DIR/credentials}"
@@ -48,8 +48,9 @@ QRS_SEALED_DIR="${QRS_SEALED_DIR:-}"
 QRS_MODELS_DIR="${QRS_MODELS_DIR:-}"
 QRS_BACKUP_DIR="${QRS_BACKUP_DIR:-}"
 
-PYTHON_IMAGE_TAG="${PYTHON_IMAGE_TAG:-python:3.12-slim}"
+PYTHON_IMAGE_TAG="${PYTHON_IMAGE_TAG:-python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b}"
 PREBUILT_IMAGE="${PREBUILT_IMAGE:-}"
+CERTBOT_IMAGE_SHA256="${CERTBOT_IMAGE_SHA256:-}"
 INSTALL_DOCKER="${INSTALL_DOCKER:-1}"
 HARDEN_HOST="${HARDEN_HOST:-1}"
 REQUIRE_APPARMOR="${REQUIRE_APPARMOR:-auto}"
@@ -74,6 +75,12 @@ ok(){ printf '\033[1;32m[ OK ] %s\033[0m\n' "$*"; }
 warn(){ printf '\033[1;33m[WARN] %s\033[0m\n' "$*" >&2; }
 die(){ printf '\033[1;31m[FAIL] %s\033[0m\n' "$*" >&2; exit 1; }
 
+require_immutable_image() {
+  local name="$1" value="$2"
+  [[ "$value" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]] \
+    || die "$name must be an independently verified name@sha256 digest"
+}
+
 cleanup() {
   [[ -n "${BOOT_TMP:-}" ]] && rm -f "$BOOT_TMP" 2>/dev/null || true
 }
@@ -85,6 +92,15 @@ onerr() {
 }
 trap cleanup EXIT
 trap onerr ERR
+
+[[ "$EXPECTED_COMMIT" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] \
+  || die "EXPECTED_COMMIT must be an independently verified full Git commit ID"
+require_immutable_image PYTHON_IMAGE_TAG "$PYTHON_IMAGE_TAG"
+if [[ -n "$PREBUILT_IMAGE" ]]; then
+  require_immutable_image PREBUILT_IMAGE "$PREBUILT_IMAGE"
+fi
+[[ -z "$CERTBOT_IMAGE_SHA256" || "$CERTBOT_IMAGE_SHA256" =~ ^[0-9a-f]{64}$ ]] \
+  || die "CERTBOT_IMAGE_SHA256 must be an independently verified SHA-256 digest"
 
 [[ ${EUID:-$(id -u)} -eq 0 ]] || die "Run as root."
 case "$APP_DIR" in /root|/root/*) die "APP_DIR must not be under /root; use /srv/roadscanner." ;; esac
@@ -289,17 +305,20 @@ if [[ "$REQUIRE_APPARMOR" == auto ]]; then
   REQUIRE_APPARMOR=0
 fi
 
+log "immutable image preflight"
+dkr pull "$PYTHON_IMAGE_TAG"
+PYTHON_IMAGE_DIGEST="$PYTHON_IMAGE_TAG"
+if [[ -n "$PREBUILT_IMAGE" ]]; then
+  dkr pull "$PREBUILT_IMAGE"
+fi
+
 log "6/14 immutable source checkout"
 install -d -m 0755 /srv
 
-# The installer itself is expected to live on the repository's main branch.
-# Deployment never builds from the caller's working tree. Instead, it fetches
-# origin/main into /srv/roadscanner and checks out the exact fetched commit in
-# detached-HEAD mode. This prevents local edits in ~/roadscanner from affecting
-# the production image.
-if [[ "$REF" != "main" ]]; then
-  die "This installer is main-branch-only. REF must be 'main'."
-fi
+# Deployment never builds from the caller's working tree. It fetches only the
+# full commit identity selected from the independently verified release
+# manifest, confirms the server returned that object, and checks it out in
+# detached-HEAD mode.
 
 if [[ -d "$APP_DIR/.git" && "$FORCE_SOURCE_RESET" != "1" ]]; then
   chown -R "$SERVICE_USER:$SERVICE_USER" "$APP_DIR"
@@ -310,18 +329,23 @@ if [[ -d "$APP_DIR/.git" && "$FORCE_SOURCE_RESET" != "1" ]]; then
 else
   rm -rf "$APP_DIR"
   install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$APP_DIR"
-  runu git clone --no-checkout "$REPO_URL" "$APP_DIR"
+  runu git -C "$APP_DIR" init
+  runu git -C "$APP_DIR" remote add origin "$REPO_URL"
 fi
 
 runu git -C "$APP_DIR" remote set-url origin "$REPO_URL"
-runu git -C "$APP_DIR" fetch --force --tags --prune origin main
+runu git -C "$APP_DIR" fetch --force --no-tags --depth 1 origin "$EXPECTED_COMMIT"
 
-TARGET="$(runu git -C "$APP_DIR" rev-parse origin/main)"
+TARGET="$(runu git -C "$APP_DIR" rev-parse FETCH_HEAD)"
+[[ "$TARGET" == "$EXPECTED_COMMIT" ]] \
+  || die "Fetched commit does not match EXPECTED_COMMIT"
 runu git -C "$APP_DIR" checkout --detach --force "$TARGET"
 runu git -C "$APP_DIR" reset --hard "$TARGET"
 runu git -C "$APP_DIR" clean -ffd
 
 COMMIT="$(runu git -C "$APP_DIR" rev-parse HEAD)"
+[[ "$COMMIT" == "$EXPECTED_COMMIT" ]] \
+  || die "Checked-out commit does not match EXPECTED_COMMIT"
 SHORT="${COMMIT:0:12}"
 SOURCE_ARCHIVE_SHA256="$(
   runu git -C "$APP_DIR" archive --format=tar HEAD |
@@ -341,7 +365,7 @@ chmod 0755 "$APP_DIR"
 runu test -r "$APP_DIR/compose.yaml" || die "Service user cannot read compose.yaml"
 runu test -r "$APP_DIR/Dockerfile" || die "Service user cannot read Dockerfile"
 
-ok "Pinned origin/main commit: $COMMIT"
+ok "Verified release commit: $COMMIT"
 
 log "7/14 encrypted secret provisioning"
 
@@ -846,23 +870,9 @@ EOF
 chown root:"$SERVICE_USER" "$CONFIG_DIR/compose.secure.yaml"
 chmod 0640 "$CONFIG_DIR/compose.secure.yaml"
 
-log "10/14 immutable base and application image resolution"
-dkr pull "$PYTHON_IMAGE_TAG"
-PYTHON_IMAGE_DIGEST="$(
-  dkr image inspect "$PYTHON_IMAGE_TAG" \
-    --format '{{index .RepoDigests 0}}' 2>/dev/null || true
-)"
-[[ "$PYTHON_IMAGE_DIGEST" == *@sha256:* ]] \
-  || die "Could not resolve immutable digest for $PYTHON_IMAGE_TAG"
-
+log "10/14 immutable application image selection"
 if [[ -n "$PREBUILT_IMAGE" ]]; then
-  dkr pull "$PREBUILT_IMAGE"
-  DEPLOY_IMAGE="$(
-    dkr image inspect "$PREBUILT_IMAGE" \
-      --format '{{index .RepoDigests 0}}' 2>/dev/null || true
-  )"
-  [[ "$DEPLOY_IMAGE" == *@sha256:* ]] \
-    || die "Could not resolve immutable digest for $PREBUILT_IMAGE"
+  DEPLOY_IMAGE="$PREBUILT_IMAGE"
   LLAMA_DEPLOY_IMAGE="roadscanner-llama:$SHORT"
 else
   DEPLOY_IMAGE="roadscanner:$SHORT"
@@ -887,6 +897,7 @@ ROADSCANNER_BUILD_DATE=$BUILD_DATE
 PYTHON_IMAGE=$PYTHON_IMAGE_DIGEST
 CERTBOT_DOMAIN=$CERTBOT_DOMAIN
 CERTBOT_EMAIL=$CERTBOT_EMAIL
+CERTBOT_IMAGE_SHA256=$CERTBOT_IMAGE_SHA256
 EOF
 chown root:"$SERVICE_USER" "$DEPLOY_ENV"
 chmod 0640 "$DEPLOY_ENV"
@@ -1178,7 +1189,7 @@ cat >"$MANIFEST" <<EOF
 ROADSCANNER HARDENED DEPLOYMENT
 Generated: $(date -u --iso-8601=seconds)
 Repository: $REPO_URL
-Ref: origin/main (detached at fetched commit)
+Expected commit: $EXPECTED_COMMIT
 Commit: $COMMIT
 Source archive SHA256: $SOURCE_ARCHIVE_SHA256
 Base image: $PYTHON_IMAGE_DIGEST

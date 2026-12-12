@@ -96,6 +96,7 @@ preselect the two server-owned Price IDs and credit allowances:
 
 ```bash
 ENABLE_STRIPE_SETUP=1 \
+EXPECTED_COMMIT='<verified-full-release-commit>' \
 STRIPE_PRICE_CREDITS=price_... \
 STRIPE_PRICE_PRO=price_... \
 QRS_CREDIT_PACK_SIZE=100 \
@@ -154,8 +155,18 @@ built.
 
 | Path | Installer | Best for | Typical tradeoff |
 |---|---|---|---|
-| Prebuilt image | `install-prebuilt.sh` | Most production users and smaller servers | Fast; trusts the published Docker image |
+| Prebuilt image | `install-prebuilt.sh` | Most production users and smaller servers | Fast; requires the signed-release image digest |
 | Source build | `docker-install.sh` | Auditing, development, and reproducible local builds | Slow; compiles `liboqs` and installs the complete locked Python stack |
+
+Production bootstrap has no mutable branch or image fallback. Before using
+either guide, obtain the full Git commit and container digests from the signed
+release manifest, verify its signature with a maintainer key acquired through
+an independent trusted channel, and replace every angle-bracketed value below.
+The installers reject missing, abbreviated, tag-only, or malformed identities
+before collecting credentials. Keep the verified manifest with the deployment
+record for later audits. Operators enabling the optional `direct-tls` Compose
+profile must also pass its 64-hex Certbot digest as
+`CERTBOT_IMAGE_SHA256`; the profile is deliberately unavailable without it.
 
 ### Configuring persistent storage
 
@@ -168,7 +179,8 @@ To install with a different root, prefix either installer command:
 
 ```bash
 QRS_DATA_DIR=/data/roadscanner \
-PREBUILT_IMAGE=graylanjanulis/roadscanner:latest \
+EXPECTED_COMMIT='<verified-full-release-commit>' \
+PREBUILT_IMAGE='graylanjanulis/roadscanner@sha256:<verified-64-hex-digest>' \
   bash /root/roadscanner-installer/install-prebuilt.sh
 ```
 
@@ -194,7 +206,8 @@ QRS_DB_PATH=/data/roadscanner/database/roadscanner.db \
 QRS_SEALED_DIR=/data/roadscanner/keys \
 QRS_MODELS_DIR=/data/roadscanner/models \
 QRS_BACKUP_DIR=/data/roadscanner/backups \
-PREBUILT_IMAGE=graylanjanulis/roadscanner:latest \
+EXPECTED_COMMIT='<verified-full-release-commit>' \
+PREBUILT_IMAGE='graylanjanulis/roadscanner@sha256:<verified-64-hex-digest>' \
   bash /root/roadscanner-installer/install-prebuilt.sh
 ```
 
@@ -211,12 +224,13 @@ Compose override.
 <a id="guide-1--prebuilt-docker-image-recommended"></a>
 ## Guide 1 — Prebuilt Docker image (recommended)
 
-This path uses [`graylanjanulis/roadscanner:latest`](https://hub.docker.com/r/graylanjanulis/roadscanner).
+This path uses an immutable digest of
+[`graylanjanulis/roadscanner`](https://hub.docker.com/r/graylanjanulis/roadscanner)
+from the signed release manifest.
 It avoids compiling Open Quantum Safe libraries and the main application
-dependency stack on the server. The installer pulls the
-tag, resolves the registry digest, and records that immutable digest in the
-deployment configuration. For isolation, it still builds the small dedicated
-Llama service image from the signed lock. It then verifies ML-KEM-768 and
+dependency stack on the server. The installer rejects tag-only input and pulls
+the independently selected digest directly. For isolation, it still builds the
+small dedicated Llama service image from the signed lock. It then verifies ML-KEM-768 and
 ML-DSA-87 inside the downloaded application image before starting Roadscanner.
 
 ### Prebuilt Stage 1: prepare accounts and information
@@ -245,14 +259,29 @@ set -Eeuo pipefail
 apt-get update
 apt-get install -y --no-install-recommends ca-certificates git
 
-git clone https://github.com/ornab74/roadscanner.git /root/roadscanner-installer
+ROADSCANNER_COMMIT='<verified-full-release-commit>'
+PREBUILT_IMAGE='graylanjanulis/roadscanner@sha256:<verified-64-hex-digest>'
+[[ "$ROADSCANNER_COMMIT" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
+[[ "$PREBUILT_IMAGE" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]]
+
+install -d -m 0755 /root/roadscanner-installer
+[[ -z "$(find /root/roadscanner-installer -mindepth 1 -maxdepth 1 -print -quit)" ]]
+git -C /root/roadscanner-installer init
+git -C /root/roadscanner-installer remote add origin \
+  https://github.com/ornab74/roadscanner.git
+git -C /root/roadscanner-installer fetch --no-tags --depth 1 origin \
+  "$ROADSCANNER_COMMIT"
+[[ "$(git -C /root/roadscanner-installer rev-parse FETCH_HEAD)" == \
+   "$ROADSCANNER_COMMIT" ]]
+git -C /root/roadscanner-installer checkout --detach "$ROADSCANNER_COMMIT"
 
 chmod 0755 \
   /root/roadscanner-installer/install-prebuilt.sh \
   /root/roadscanner-installer/docker-install.sh \
   /root/roadscanner-installer/scripts/install-cloudflared-docker.sh
 
-bash /root/roadscanner-installer/install-prebuilt.sh
+EXPECTED_COMMIT="$ROADSCANNER_COMMIT" PREBUILT_IMAGE="$PREBUILT_IMAGE" \
+  bash /root/roadscanner-installer/install-prebuilt.sh
 ```
 
 This installs the bootstrap requirements, downloads Roadscanner, applies the
@@ -277,8 +306,8 @@ The installer performs the following work automatically:
 - checks out a clean production repository under `/srv/roadscanner`;
 - encrypts credentials using TPM2 when available, otherwise a host-bound
   `systemd-creds` key;
-- pulls `graylanjanulis/roadscanner:latest` as the service account;
-- resolves and pins the pulled image's `sha256` repository digest;
+- pulls the preverified `graylanjanulis/roadscanner@sha256:…` identity as the service account;
+- records that independently selected identity in the deployment manifest;
 - tests ML-KEM-768 and ML-DSA-87 inside that exact image;
 - creates persistent application storage without placing it in the image;
 - starts Roadscanner on `127.0.0.1:3000` only;
@@ -323,7 +352,8 @@ The token grants permission to connect to this tunnel. Keep it secret.
 ### Prebuilt Stage 5: launch strict-PQ cloudflared
 
 ```bash
-/srv/roadscanner/scripts/install-cloudflared-docker.sh
+CLOUDFLARED_IMAGE='cloudflare/cloudflared@sha256:<verified-64-hex-digest>' \
+  /srv/roadscanner/scripts/install-cloudflared-docker.sh
 ```
 
 Paste the tunnel token at the hidden prompt. The helper encrypts it as
@@ -432,13 +462,26 @@ set -Eeuo pipefail
 apt-get update
 apt-get install -y --no-install-recommends ca-certificates git
 
-git clone https://github.com/ornab74/roadscanner.git /root/roadscanner-installer
+ROADSCANNER_COMMIT='<verified-full-release-commit>'
+[[ "$ROADSCANNER_COMMIT" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
+
+install -d -m 0755 /root/roadscanner-installer
+[[ -z "$(find /root/roadscanner-installer -mindepth 1 -maxdepth 1 -print -quit)" ]]
+git -C /root/roadscanner-installer init
+git -C /root/roadscanner-installer remote add origin \
+  https://github.com/ornab74/roadscanner.git
+git -C /root/roadscanner-installer fetch --no-tags --depth 1 origin \
+  "$ROADSCANNER_COMMIT"
+[[ "$(git -C /root/roadscanner-installer rev-parse FETCH_HEAD)" == \
+   "$ROADSCANNER_COMMIT" ]]
+git -C /root/roadscanner-installer checkout --detach "$ROADSCANNER_COMMIT"
 
 chmod 0755 \
   /root/roadscanner-installer/docker-install.sh \
   /root/roadscanner-installer/scripts/install-cloudflared-docker.sh
 
-bash /root/roadscanner-installer/docker-install.sh
+EXPECTED_COMMIT="$ROADSCANNER_COMMIT" \
+  bash /root/roadscanner-installer/docker-install.sh
 ```
 
 This installs the bootstrap requirements, downloads Roadscanner, applies the
@@ -524,7 +567,8 @@ for the tunnel. Do not paste it into chat, logs, or the README.
 Return to the server terminal and run:
 
 ```bash
-/srv/roadscanner/scripts/install-cloudflared-docker.sh
+CLOUDFLARED_IMAGE='cloudflare/cloudflared@sha256:<verified-64-hex-digest>' \
+  /srv/roadscanner/scripts/install-cloudflared-docker.sh
 ```
 
 At the hidden `Cloudflare tunnel token` prompt, paste the token and press Enter.
@@ -2244,7 +2288,7 @@ Warm up, measure median and p95; record in CI to catch regressions.
 **Version:** May 2026 – “I will still understand this in 2028” Edition  
 **Author:** Your favorite chaos gremlin who survived every single UFW crash, venv path drift, Docker daemon.json apocalypse, and PM2 zero-downtime reload with you ❤️  aka GROK/ChatGPT
 **Repo:** `graylan012/roadscanner`  
-**Docker Hub:** `graylan012/roadscanner:latest`  
+**Docker Hub:** `graylan012/roadscanner` (use the signed-release digest)
 **Target audience:** You, future-you, and anyone who inherits this project  
 
 **Save this file IMMEDIATELY as `ROADSCANNER_ULTIMATE_GUIDE.md`.**  
@@ -2391,7 +2435,7 @@ EOF
 ### 2.6 Advanced Docker Build & Run
 ```bash
 cd ~/roadscanner
-docker build --no-cache -t roadscanner:latest .
+docker build --no-cache -t roadscanner:local .
 
 docker run -d \
   --restart unless-stopped \
@@ -2401,7 +2445,7 @@ docker run -d \
   --env-file ~/roadscanner.env \
   -v /var/data:/var/data \
   --memory=2g --cpus=2 \
-  roadscanner:latest
+  roadscanner:local
 ```
 
 ---
@@ -2456,12 +2500,9 @@ sudo apt install -y docker.io ufw nginx certbot python3-certbot-nginx fail2ban u
                     git curl gnupg lsb-release build-essential cmake ninja-build \
                     nodejs npm python3-venv python3-pip
 
-# Advanced Node.js with nvm (recommended for production)
-curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
-export NVM_DIR="$HOME/.nvm"
-[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
-nvm install --lts
-nvm use --lts
+# Use the distribution-signed Node.js and npm packages installed above.
+node --version
+npm --version
 npm install -g pm2
 ```
 
@@ -2499,6 +2540,8 @@ sudo ufw deny 3000/tcp
 
 **Production Docker run (advanced):**
 ```bash
+ROADSCANNER_IMAGE='graylan012/roadscanner@sha256:<verified-64-hex-digest>'
+[[ "$ROADSCANNER_IMAGE" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]]
 docker run -d \
   --restart unless-stopped \
   --name roadscanner-prod \
@@ -2509,7 +2552,7 @@ docker run -d \
   --health-cmd "curl -f http://localhost:3000/health || exit 1" \
   --health-interval 30s \
   --memory=4g --cpus=4 \
-  graylan012/roadscanner:latest
+  "$ROADSCANNER_IMAGE"
 ```
 
 ### Production Part 3: NGINX + Let’s Encrypt + Cloudflare Advanced
@@ -2615,7 +2658,8 @@ pm2 logs --json | jq   # structured logs
 
 # Install Prometheus + Grafana (optional advanced)
 # Or simple: netdata
-sudo bash <(curl -Ss https://get.netdata.cloud/kickstart.sh)
+sudo apt install -y netdata
+sudo systemctl enable --now netdata
 ```
 
 **Daily backups:**
@@ -2659,11 +2703,15 @@ enabled. Verify the actual runtime settings.
 ### Run the repository and host security audit
 
 After the production installer has checked out the repository at
-`/srv/roadscanner`, update that checkout and install the audit prerequisites:
+`/srv/roadscanner`, select a newer commit only from a signature-verified release
+manifest, then install the audit prerequisites:
 
 ```bash
-sudo git -C /srv/roadscanner fetch origin main
-sudo git -C /srv/roadscanner checkout --detach origin/main
+AUDIT_COMMIT='<verified-full-release-commit>'
+[[ "$AUDIT_COMMIT" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]
+sudo git -C /srv/roadscanner fetch --no-tags --depth 1 origin "$AUDIT_COMMIT"
+[[ "$(sudo git -C /srv/roadscanner rev-parse FETCH_HEAD)" == "$AUDIT_COMMIT" ]]
+sudo git -C /srv/roadscanner checkout --detach "$AUDIT_COMMIT"
 sudo apt-get update
 sudo apt-get install -y python3-venv
 ```
