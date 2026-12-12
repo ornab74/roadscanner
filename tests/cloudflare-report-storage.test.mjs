@@ -1,42 +1,70 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture} from './fixtures/account-worker.mjs';
-import {guardedReports,reportStorageStatus,ensureReportCapacity} from '../cloudflare/report-storage.mjs';
+import {guardedReports,reportStorageStatus,ensureReportCapacity,cleanupExpiredReports} from '../cloudflare/report-storage.mjs';
+const policy=(owner='owner',expiresAt=null)=>({ownerId:owner,expiresAt});
+const objectKey=(name,owner='owner')=>`reports/${owner}/${name}.json`;
 
 test('R2 quota counts UTF-8 bytes and encrypted buffers; preserves reads and blocks concurrent over-allocation',async()=>{
  const f=await fixture();try{
   await f.DB.prepare('UPDATE report_storage_budget SET max_bytes=10,max_objects=3 WHERE id=1').run();
-  await f.env.REPORTS.put('first','é');assert.equal((await reportStorageStatus(f.env)).used_bytes,2);
-  const outcomes=await Promise.allSettled([f.env.REPORTS.put('second',new Uint8Array(7)),f.env.REPORTS.put('third',new Uint8Array(7))]);
+  await f.env.REPORTS.put(objectKey('first'),'é',undefined,policy());assert.equal((await reportStorageStatus(f.env)).used_bytes,2);
+  const outcomes=await Promise.allSettled([f.env.REPORTS.put(objectKey('second'),new Uint8Array(7),undefined,policy()),f.env.REPORTS.put(objectKey('third'),new Uint8Array(7),undefined,policy())]);
   assert.equal(outcomes.filter(x=>x.status==='fulfilled').length,1);assert.equal(outcomes.filter(x=>x.status==='rejected'&&x.reason.message==='report_storage_full').length,1);
   const status=await reportStorageStatus(f.env);assert.equal(status.used_bytes,9);assert.equal(status.object_count,2);
-  assert.equal(await(await f.env.REPORTS.get('first')).text(),'é');assert.equal(f.objects.size,2);
-  await assert.rejects(f.env.REPORTS.put('first','overwrite'),/report_storage_conflict|report_storage_full/);
+  assert.equal(await(await f.env.REPORTS.get(objectKey('first'))).text(),'é');assert.equal(f.objects.size,2);
+  await assert.rejects(f.env.REPORTS.put(objectKey('first'),'overwrite',undefined,policy()),/report_storage_conflict|report_storage_full/);
   await assert.rejects(ensureReportCapacity(f.env),/report_storage_full/);
  }finally{f.close();}
 });
 test('failed and ambiguous puts keep reserved capacity, and failed deletes never release stored bytes',async()=>{
  const f=await fixture();try{
   let throws=true;const objects=new Map();
-  const raw={async put(k,v){objects.set(k,v);if(throws)throw Error('provider timeout');},async delete(k){if(throws)throw Error('provider delete failed');objects.delete(k);}};
+  const raw={async put(k,v){objects.set(k,v);if(throws)throw Error('provider timeout');},async head(k){return objects.has(k)?{}:null;},async delete(k){if(throws)throw Error('provider delete failed');objects.delete(k);}};
   const bucket=guardedReports({...f.env,REPORTS:raw});
-  await assert.rejects(bucket.put('ambiguous','data'),/timeout/);assert.equal((await reportStorageStatus(f.env)).used_bytes,4);assert.ok(objects.has('ambiguous'));
-  await assert.rejects(bucket.delete('ambiguous'),/write_pending/);assert.equal((await reportStorageStatus(f.env)).used_bytes,4);
-  throws=false;await bucket.put('stored','abc');throws=true;
-  await assert.rejects(bucket.delete('stored'),/delete failed/);assert.equal((await reportStorageStatus(f.env)).used_bytes,7);
-  throws=false;await bucket.delete('stored');assert.equal((await reportStorageStatus(f.env)).used_bytes,4);assert.equal(objects.has('stored'),false);
+  await assert.rejects(bucket.put(objectKey('ambiguous'),'data',undefined,policy()),/timeout/);assert.equal((await reportStorageStatus(f.env)).used_bytes,4);assert.ok(objects.has(objectKey('ambiguous')));
+  await assert.rejects(bucket.delete(objectKey('ambiguous')),/write_pending/);assert.equal((await reportStorageStatus(f.env)).used_bytes,4);
+  throws=false;await bucket.put(objectKey('stored'),'abc',undefined,policy());throws=true;
+  await assert.rejects(bucket.delete(objectKey('stored')),/delete failed/);assert.equal((await reportStorageStatus(f.env)).used_bytes,7);
+  throws=false;await bucket.delete(objectKey('stored'));assert.equal((await reportStorageStatus(f.env)).used_bytes,4);assert.equal(objects.has(objectKey('stored')),false);
  }finally{f.close();}
 });
 test('uninitialized storage, unknown sizes, excessive object size and object-count exhaustion fail closed',async()=>{
  const f=await fixture();try{
   await f.DB.prepare('UPDATE report_storage_budget SET initialized=0 WHERE id=1').run();
-  await assert.rejects(f.env.REPORTS.put('blocked','x'),/unavailable/);assert.equal(f.objects.size,0);
+  await assert.rejects(f.env.REPORTS.put(objectKey('blocked'),'x',undefined,policy()),/unavailable/);assert.equal(f.objects.size,0);
   await f.DB.prepare('UPDATE report_storage_budget SET initialized=1,max_objects=1 WHERE id=1').run();
-  await assert.rejects(f.env.REPORTS.put('stream',new ReadableStream()),/invalid_storage_payload/);
-  await assert.rejects(f.env.REPORTS.put('large',new Uint8Array(8*1024*1024+1)),/too_large/);
-  await f.env.REPORTS.put('last','x');await assert.rejects(f.env.REPORTS.put('extra',''),/storage_full/);
-  await f.env.REPORTS.delete('last');assert.equal((await reportStorageStatus(f.env)).object_count,0);
-  await f.env.REPORTS.put('capacity-restored','x');assert.equal((await reportStorageStatus(f.env)).used_bytes,1);
+  await assert.rejects(f.env.REPORTS.put(objectKey('stream'),new ReadableStream(),undefined,policy()),/invalid_storage_payload/);
+  await assert.rejects(f.env.REPORTS.put(objectKey('large'),new Uint8Array(8*1024*1024+1),undefined,policy()),/too_large/);
+  await assert.rejects(f.env.REPORTS.put(objectKey('wrong-owner','other'),'x',undefined,policy()),/invalid_storage_owner/);
+  await f.env.REPORTS.put(objectKey('last'),'x',undefined,policy());await assert.rejects(f.env.REPORTS.put(objectKey('extra'),'',undefined,policy()),/storage_full/);
+  await f.env.REPORTS.delete(objectKey('last'));assert.equal((await reportStorageStatus(f.env)).object_count,0);
+  await f.env.REPORTS.put(objectKey('capacity-restored'),'x',undefined,policy());assert.equal((await reportStorageStatus(f.env)).used_bytes,1);
+ }finally{f.close();}
+});
+test('owner quotas preserve shared capacity and expired report cleanup releases ledger reservations',async()=>{
+ const f=await fixture();try{
+  await f.DB.prepare('UPDATE report_storage_budget SET max_bytes=100,max_objects=10,max_owner_bytes=5,max_owner_objects=2 WHERE id=1').run();
+  await f.env.REPORTS.put('reports/owner/expired.json','abc',undefined,policy('owner',1));
+  await f.env.REPORTS.put('reports/owner/current.json','de',undefined,policy('owner',4102444800));
+  await assert.rejects(f.env.REPORTS.put('reports/owner/blocked.json','x',undefined,policy()),/report_storage_full/);
+  await f.env.REPORTS.put('reports/other/current.json','wxyz',undefined,policy('other',4102444800));
+  await cleanupExpiredReports(f.env);
+  assert.equal(f.objects.has('reports/owner/expired.json'),false);
+  assert.equal(f.objects.has('reports/owner/current.json'),true);assert.equal(f.objects.has('reports/other/current.json'),true);
+  assert.equal(await f.DB.prepare("SELECT object_key FROM report_storage_objects WHERE object_key='reports/owner/expired.json'").first(),null);
+  assert.equal((await reportStorageStatus(f.env,'owner')).owner.used_bytes,2);
+  await f.env.REPORTS.put('reports/owner/replacement.json','abc',undefined,policy('owner',4102444800));
+ }finally{f.close();}
+});
+test('expired ambiguous writes reconcile R2 presence before releasing reserved capacity',async()=>{
+ const f=await fixture();try{
+  let failPut=true;const objects=new Map();const raw={async put(k,v){objects.set(k,v);if(failPut)throw Error('provider timeout');},async head(k){return objects.has(k)?{}:null;},async delete(k){objects.delete(k);}};
+  const bucket=guardedReports({...f.env,REPORTS:raw});
+  await assert.rejects(bucket.put('reports/owner/ambiguous.json','data',undefined,policy('owner',1)),/timeout/);
+  failPut=false;await cleanupExpiredReports({...f.env,REPORTS:bucket});
+  assert.equal(objects.has('reports/owner/ambiguous.json'),false);
+  assert.equal((await reportStorageStatus(f.env)).object_count,0);
  }finally{f.close();}
 });
 test('a full report bucket rejects new inference before provider work or charging, but keeps saved report replay readable',async()=>{
