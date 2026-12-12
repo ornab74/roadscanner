@@ -1742,7 +1742,7 @@ Before running a scan, the code asynchronously calls out to a **PHF** routine th
 * `GET /dashboard`: a three-step flow: grab coords → name the street → run scan.
 * `POST /start_scan`: orchestrates PHF, quantum scan, geocode, computes a **harm level** by scanning report text, encrypts and stores the report.
 * `GET /view_report/<id>`: decrypts and renders a single report, including a colored “risk wheel” and an accessible speech synthesis UI.
-* `GET /reverse_geocode`: authenticated LLM attempt, then fallback to local heuristics.
+* `GET /reverse_geocode`: authenticated, rate-limited deterministic lookup with shared caching and local fallback; unmetered requests never invoke an LLM.
 
 Everything respects the rotation-friendly session serializer.
 
@@ -1752,7 +1752,7 @@ Everything respects the rotation-friendly session serializer.
 
 * **KEM + AEAD**: O(1) per message; the dominant cost is ML-KEM encapsulation/decapsulation and Argon2id for KEK derivations (done at startup and sealing, not per message).
 * **Sealed store**: O(1) JSON encode/decode; Argon2id + AES-GCM; only on startup and refresh.
-* **Reverse geocode**: worst case O(N) over cached city list; practically limited by the small in-memory Geonames subset.
+* **Reverse geocode**: provider work has shared user/IP/global admission, bounded SQLite caching and concurrency; local fallback is O(N) over the Geonames subset.
 * **Quantum scan**: tiny circuit on 5 qubits; negligible.
 * **Cleanup thread**: SQL UPDATEs over expired rows + `VACUUM`. Amortize by tuning the interval (currently \~1.5–3 hours random).
 
