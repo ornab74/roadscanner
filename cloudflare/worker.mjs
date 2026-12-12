@@ -372,7 +372,9 @@ export default {
     }
     const headers=new Headers(response.headers);headers.set('X-Request-ID',context.request_id);if(context.rate){headers.set('RateLimit-Limit',String(context.rate.limit));headers.set('RateLimit-Remaining',String(context.rate.remaining));headers.set('RateLimit-Reset',String(context.rate.reset));}
     headers.set('Strict-Transport-Security','max-age=31536000');
-    headers.set('Permissions-Policy','geolocation=(self), camera=(), microphone=()');
+    headers.set('Permissions-Policy',canonicalURL.pathname==='/dashboard'
+      ? 'geolocation=(self), camera=(), microphone=(self)'
+      : 'geolocation=(self), camera=(), microphone=()');
     headers.set('X-Content-Type-Options','nosniff');headers.set('Referrer-Policy','same-origin');
     headers.set('X-Frame-Options','DENY');
     headers.set('Cross-Origin-Opener-Policy','same-origin');

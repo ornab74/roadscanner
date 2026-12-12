@@ -299,3 +299,34 @@ test('Census fallback recovers residential house searches and labels precision',
   r=await f.request('/api/route/geocode',{method:'POST',headers,body:JSON.stringify({query:'100 Example Ln Apt 7, Easley SC'})});assert.equal(r.status,200);const places=await r.json();assert.equal(places.length,1);assert.equal(places[0].source,'US Census Geocoder');assert.equal(places[0].precision,'interpolated_address');assert.equal(places[0].unit_removed,true);assert.equal(called.length,2);assert.ok(called.every(url=>!url.includes('Apt')));
  }finally{globalThis.fetch=original;f.close();}
 });
+
+test('voice preferences use encrypted account-bound storage and require CSRF for updates',async()=>{
+ const f=await fixture();
+ const path='/api/route/voice/settings';
+ async function login(name){
+  const response=await f.request('/auth/login',{method:'POST',headers:{Origin:'https://example.test','Content-Type':'application/json'},
+   body:JSON.stringify({email:name+'@example.test',password:'test-password-1234'})});
+  return response.headers.get('Set-Cookie').split(';')[0];
+ }
+ try{
+  const owner=await login('owner'),other=await login('other');
+  const settings={voice:true,microphone:true,preset:'advanced',engine:'device'};
+  const headers={Origin:'https://example.test',Cookie:owner,'Content-Type':'application/json'};
+  const save=data=>f.request(path,{method:'PUT',headers,body:JSON.stringify(data)});
+  assert.equal((await save(settings)).status,403);
+  const csrf=await f.request('/api/home/csrf');
+  headers.Cookie+='; '+csrf.headers.get('Set-Cookie').split(';')[0];
+  headers['X-CSRF-Token']=(await csrf.json()).csrf_token;
+  assert.equal((await save({...settings,microphone:'yes'})).status,400);
+  assert.equal((await save(settings)).status,200);
+  const row=await f.DB.prepare('SELECT envelope FROM voice_preferences WHERE user_id=?').bind('owner').first();
+  assert.equal(JSON.parse(row.envelope).v,2);
+  assert.ok(!row.envelope.includes('microphone'));
+  const load=async Cookie=>(await f.request(path,{headers:{Cookie}})).json();
+  assert.deepEqual(await load(owner),{settings});
+  assert.deepEqual(await load(other),{settings:null});
+  settings.microphone=false;
+  assert.equal((await save(settings)).status,200);
+  assert.deepEqual(await load(owner),{settings});
+ }finally{f.close();}
+});

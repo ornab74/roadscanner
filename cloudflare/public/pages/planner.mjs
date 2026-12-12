@@ -14,7 +14,15 @@ let garageVehicles=[],map,base,ribbons,gps,quantum,ribbonRenderer,start=null,des
 const status=message=>{byId('plannerStatus').textContent=message;};
 const streetURL='https://tile.openstreetmap.org/{z}/{x}/{y}.png',satelliteURL='https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 async function secure(path,body,idem){return api(path,{method:'POST',headers:{...(idem?{'Idempotency-Key':idem}:{})},body:JSON.stringify(body)});}
-function layer(kind){if(base)map.removeLayer(base);base=L.tileLayer(kind==='satellite'?satelliteURL:streetURL,{maxZoom:19,crossOrigin:'anonymous',referrerPolicy:'strict-origin-when-cross-origin',attribution:kind==='satellite'?'Imagery © Esri, Maxar, Earthstar Geographics and the GIS User Community':'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'}).addTo(map);base.on('tileerror',()=>status('Map images could not load. Try Streets/Satellite again or upload endpoint imagery.'));byId('streetLayer').setAttribute('aria-pressed',String(kind==='street'));byId('satelliteLayer').setAttribute('aria-pressed',String(kind==='satellite'));}
+let retryTiles=false;
+function layer(kind){retryTiles=false;if(base)map.removeLayer(base);base=L.tileLayer(kind==='satellite'?satelliteURL:streetURL,{maxZoom:19,crossOrigin:'anonymous',referrerPolicy:'strict-origin-when-cross-origin',attribution:kind==='satellite'?'Imagery © Esri, Maxar, Earthstar Geographics and the GIS User Community':'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'}).addTo(map);const current=base;
+
+ current.on('tileerror',()=>{
+  if(base!==current||retryTiles)return;
+  retryTiles=true;
+  status('Map images unavailable. Select Streets or Satellite to retry.');
+ });
+ byId('streetLayer').setAttribute('aria-pressed',String(kind==='street'));byId('satelliteLayer').setAttribute('aria-pressed',String(kind==='satellite'));}
 function selectedVehicle(){return garageVehicles.find(v=>v.id===byId('routeVehicle').value)??null;}
 function vehiclePreview(){const v=selectedVehicle();mountVehicleGuidance(byId('routeVehiclePreview'),v);gps?.setVehicle(v);const preview=byId('routeVehiclePreview');preview.replaceChildren();if(v){const text=document.createElement('span');text.textContent=v.name+' · start preview; actual position requires GPS';preview.append(vehicleMarkerElement(v),text);}if(startMarker){startMarker.setIcon(v?vehicleMapIcon(v,0,'A'):L.divIcon({className:'',html:'<div class="point-marker">A</div>',iconSize:[30,30],iconAnchor:[15,15]}));}}
 function setPoint(kind,p,label,detail){const previous=kind==='start'?start:destination,changed=!previous||previous.latitude!==p.latitude||previous.longitude!==p.longitude;if(routeSections.length&&changed){routeSections=[];ribbons.clearLayers();comparison?.clear();alternativeLines?.clearLayers();map.closePopup();byId('analysisPanel').hidden=true;}if(changed)gps?.setRoute({status:'needs_context'});endpointContext[kind]=detail??'';const target=kind==='start'?'startPlace':'endPlace';if(kind==='start')start=p;else destination=p;byId(target).value=label??`${p.latitude.toFixed(6)}, ${p.longitude.toFixed(6)}`;const old=kind==='start'?startMarker:endMarker;if(old)map.removeLayer(old);const marker=L.marker([p.latitude,p.longitude],{draggable:!comparisonRunning&&!planningBusy&&!lastIdem,icon:kind==='start'&&selectedVehicle()?vehicleMapIcon(selectedVehicle(),0,'A'):L.divIcon({className:'',html:`<div class="point-marker ${kind==='start'?'':'end'}">${kind==='start'?'A':'B'}</div>`,iconSize:[30,30],iconAnchor:[15,15]})}).addTo(map);marker.on('dragend',()=>{const v=marker.getLatLng();setPoint(kind,{latitude:v.lat,longitude:v.lng});});if(kind==='start')startMarker=marker;else endMarker=marker;}
@@ -81,7 +89,35 @@ byId('travelMode').onchange=()=>{comparison?.clear();alternativeLines?.clearLaye
 byId('routeObjective').onchange=()=>status('Planning preference changed. Request a new proposal to apply it; the saved route is unchanged.');
 byId('routeVehicle').onchange=()=>{comparison?.clear();alternativeLines?.clearLayers();vehiclePreview();lastIdem=null;lastBody=null;gps?.setRoute({status:'needs_context'});status('Vehicle profile changed. Re-analyze the route to apply its constraints.');};
 byId('refreshReports').onclick=()=>reports().catch(e=>status(e.message));byId('closeAnalysis').onclick=()=>{byId('analysisPanel').hidden=true;};byId('streetLayer').onclick=()=>layer('street');byId('satelliteLayer').onclick=()=>layer('satellite');byId('fullscreen').onclick=async()=>{const main=document.querySelector('.planner-content');if(document.fullscreenElement){await document.exitFullscreen();}else if(main.classList.contains('app-fullscreen')){main.classList.remove('app-fullscreen');}else{try{await main.requestFullscreen();}catch{main.classList.add('app-fullscreen');}}window.dispatchEvent(new Event('plannerfullscreenchange'));};
-function fullscreenChanged(){byId('fullscreen').textContent=isPlannerFullscreen()?'Exit full screen':'Full screen';setTimeout(()=>map?.invalidateSize(),100);}
+function fullscreenChanged(){showLayers(false);byId('fullscreen').textContent=isPlannerFullscreen()?'Exit full screen':'Full screen';setTimeout(()=>map?.invalidateSize(),100);}
 document.addEventListener('fullscreenchange',fullscreenChanged);window.addEventListener('plannerfullscreenchange',fullscreenChanged);
 
-account().then(async user=>{if(!user)return;map=L.map('locationMap',{preferCanvas:true}).setView([40.758,-73.9855],13);layer('street');alternativeLines=L.featureGroup().addTo(map);ribbons=L.featureGroup().addTo(map);comparison=routeComparison(byId('routeComparison'),(result,options)=>{if(displayedReportID!==result.report_id)render(result,true);alternativeLines.clearLayers();for(const other of options){if(other.report_id===result.report_id)continue;for(const section of other.segments)L.polyline(section.geometry.coordinates.map(p=>[p[1],p[0]]),{interactive:false,color:'#8faacb',weight:5,opacity:.4,dashArray:'7 9'}).addTo(alternativeLines);}ribbons.bringToFront();});ribbonRenderer=L.svg({padding:.5});quantum=quantumRibbon();map.on('click',e=>inspectMap(e.latlng));attachRadar(map);gps=gpsGuidance(map);const garage=await api('/api/garage/vehicles');garageVehicles=garage.vehicles;for(const vehicle of garage.vehicles.filter(v=>['car','motorcycle','truck'].includes(v.kind))){const option=document.createElement('option');option.value=vehicle.id;option.textContent=vehicle.name+' · '+vehicle.kind;byId('routeVehicle').append(option);}if([...byId('routeVehicle').options].some(o=>o.value===garage.active_vehicle_id))byId('routeVehicle').value=garage.active_vehicle_id;vehiclePreview();await reports();quickStart().catch(()=>{});status('Choose start and destination. Use Streets for route context and Satellite for entrances.');}).catch(e=>status(e.message));
+const layersButton=byId('mapLayers');
+function showLayers(open){
+ layersButton.setAttribute('aria-expanded',String(open));
+ layersButton.parentElement.classList.toggle('layers-open',open);
+}
+layersButton.onclick=()=>showLayers(layersButton.getAttribute('aria-expanded')!=='true');
+window.addEventListener('online',()=>{
+ if(base&&retryTiles){retryTiles=false;base.redraw();}
+});
+async function loadPlanner(){
+ const retry=byId('retryPlanner');
+ retry.hidden=true;
+ status('Loading planner…');
+ let user;
+ try{user=await account();}
+ catch{
+  status('Could not load your account. Check your connection and retry.');
+  retry.hidden=false;
+  return;
+ }
+ if(!user)return;
+ map=L.map('locationMap',{preferCanvas:true}).setView([40.758,-73.9855],13);layer('street');alternativeLines=L.featureGroup().addTo(map);ribbons=L.featureGroup().addTo(map);comparison=routeComparison(byId('routeComparison'),(result,options)=>{if(displayedReportID!==result.report_id)render(result,true);alternativeLines.clearLayers();for(const other of options){if(other.report_id===result.report_id)continue;for(const section of other.segments)L.polyline(section.geometry.coordinates.map(p=>[p[1],p[0]]),{interactive:false,color:'#8faacb',weight:5,opacity:.4,dashArray:'7 9'}).addTo(alternativeLines);}ribbons.bringToFront();});ribbonRenderer=L.svg({padding:.5});quantum=quantumRibbon();map.on('click',e=>inspectMap(e.latlng));const radar=byId('radarToggle');
+ radar.checked=radar.checked||!(matchMedia('(max-width: 850px), (pointer: coarse)').matches||navigator.connection?.saveData);
+ attachRadar(map);gps=gpsGuidance(map);reports().catch(()=>{byId('savedReports').textContent='Reports unavailable. Try Refresh.';});
+const garage=await api('/api/garage/vehicles').catch(()=>({vehicles:[],unavailable:true,active_vehicle_id:null}));garageVehicles=garage.vehicles;for(const vehicle of garage.vehicles.filter(v=>['car','motorcycle','truck'].includes(v.kind))){const option=document.createElement('option');option.value=vehicle.id;option.textContent=vehicle.name+' · '+vehicle.kind;byId('routeVehicle').append(option);}if([...byId('routeVehicle').options].some(o=>o.value===garage.active_vehicle_id))byId('routeVehicle').value=garage.active_vehicle_id;vehiclePreview();quickStart().catch(()=>{});status(garage.unavailable?'Garage unavailable. Reload before planning with a saved vehicle.':'Choose start and destination. Use Streets for route context and Satellite for entrances.');
+}
+function startPlanner(){loadPlanner().catch(e=>status(e.message));}
+byId('retryPlanner').onclick=startPlanner;
+startPlanner();

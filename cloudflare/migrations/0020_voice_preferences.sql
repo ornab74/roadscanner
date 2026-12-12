@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS voice_preferences (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  envelope TEXT NOT NULL
+);

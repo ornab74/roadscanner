@@ -389,13 +389,23 @@ A marker with an `A` badge identifies the selected start point. It is a preview 
 
 GPS guidance is available only for supported mapped road proposals and only in fullscreen mode. It displays distance to the next proposed section, time at current speed, remaining proposed distance, speed, and reported accuracy. It stops when fullscreen closes, the page is hidden, the user stops it, or the route context changes. An old queued geolocation callback must not restart a stopped session.
 
+**Compact** leaves more room for the map. **Keep awake** requests a screen wake lock during guidance. Battery settings may override it. **Float** opens a separate directions window on browsers supporting Document Picture-in-Picture. Keep the planner visible even when using Float. After locking the screen or switching apps, return to fullscreen and tap **Resume GPS** (or **Start guidance** if fullscreen closed first) when safe. Installing the web app does not enable background GPS.
+
 The fullscreen cockpit separates the next maneuver from journey progress. The maneuver card shows a large distance, the upcoming instruction, the current road and a subsequent “then” instruction. The journey card shows the current matched section, its caution index, remaining distance and progress. Tap the caution button to inspect that section’s explanation on the map.
 
 Arrival time and remaining travel time are **current-pace estimates**, calculated from remaining proposed distance and a usable device-reported or derived speed. They do not include traffic, future stops, speed-limit changes or road restrictions. When speed is unavailable or below 1.5 m/s, the arrival estimate is withheld rather than extrapolating a stationary position.
 
 **Overview** fits the proposed route and pauses automatic following. **Recenter** returns to the device marker and restores following. Dragging the map or inspecting a route section also pauses following so it does not fight manual inspection. The GPS accuracy ring represents the reported location uncertainty; it does not identify obstacles or a safe clearance zone.
 
-**Voice** is optional and off by default. In fullscreen, open **Voice settings**, choose **GPT natural voice**, and select **Atlas · warm & reflective** or **Clear · focused**. **Preview voice** plays a fixed introduction; **Read route overview** reads the saved route summary. Check **Voice** to enable automatic maneuver cues. **Mute** disables automatic speech and stops current audio.
+**Listen only** is the default. Use spoken directions and the on-screen buttons without a microphone. **Enable microphone** switches to **Talk & listen**. Use **Voice command** or **Start live conversation** to begin listening. **Disable microphone** stops microphone use and leaves spoken navigation available. Your account saves the mode, voice switch, engine and delivery preset encrypted. A saved mode never starts recording automatically.
+
+**Voice** is optional and off by default. In fullscreen, open **Voice settings**, select GPT natural voice or Device voice, and use **Preview voice** before starting. Check **Voice** for automatic guidance. **Advanced · descriptive** is the initial delivery choice. It calls out the current road, previews closely spaced turns and gives earlier reminders at higher speeds. Atlas and Clear offer shorter cues. The overview describes the saved proposal. Confirm directions against signs and actual conditions.
+
+With a reliable GPS fix, **Repeat next step** uses your latest distance. **Trip status** reads remaining distance and, while moving, a rough time at your current pace. It uses device speech, as do urgent Advanced cues when available. On supported browsers, tap **Voice command** and say “repeat”, “trip status”, “overview” or “mute”. Each tap listens for one command. The browser may send audio to its recognition service. **Mute** stops automatic speech. Keep the planner visible and fullscreen for tracking.
+
+Ask “Where do I go next?”, “What’s my risk score?” or “What’s the weather?” with **Voice command**, or use **Repeat next step**, **Section risk** and **Local weather**. The saved risk score describes the current mapped section. It is a model estimate, not a probability. Local weather uses MET Norway forecasts for a rounded GPS area. Forecast updates do not recalculate the score.
+
+**Live conversation** is optional on supported browsers when enabled by the operator. Start voice guidance on a saved route, then choose **Start live conversation**. Microphone audio, proposed steps and progress updates are shared with OpenAI. Ask follow-up questions about the current score, next maneuver or remaining journey. Live mode automatically checks the area forecast and shares it with the assistant. Coordinates sent to MET Norway are rounded to 0.05 degrees. Automatic announcements take priority. Choose **End live conversation** to disconnect. The browser closes the call after five minutes, when guidance loses a reliable position, or when you hide or exit the planner.
 
 Atlas is an original delivery preset using OpenAI's built-in `cedar` voice with `gpt-4o-mini-tts`. It is not a cloned person, an impersonation, or a separately trained custom voice. The warm preset uses relaxed phrasing and punctuation pauses for summaries; turn and arrival instructions prohibit added fillers and invented directions. The focused preset uses a more direct delivery. The interface explicitly labels GPT speech as AI-generated.
 
@@ -589,6 +599,8 @@ Anonymous OpenSky access has limited upstream capacity. The deployment applies a
 An aircraft integration must preserve `status`, snapshot time, coverage text, and failure information. Do not animate invented aircraft during an outage to make the map appear populated. Do not infer that a highlighted aircraft is your physical ownship unless you have independently established its identifier. QRoadScan provides no TCAS substitute, ADS-B In certification, conflict detection, separation service, or ATC authority.
 
 ## RainViewer controls and basemap troubleshooting
+
+On phones and devices using browser data saving, the route planner starts with radar off. Select **RainViewer** to load weather imagery. In mobile fullscreen, open **Layers** to change the basemap or radar settings.
 
 RainViewer is a precipitation overlay, independent of the basemap and the aircraft traffic feed. Use Play to cycle through the available recent frames. Stop holds the current frame. Moving the frame slider stops playback so your selection stays put. Turning off radar or hiding/leaving the page also stops the animation.
 

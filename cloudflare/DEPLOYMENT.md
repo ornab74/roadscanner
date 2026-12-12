@@ -364,3 +364,20 @@ The API adds capability/key introspection, visual-route endpoints, owner-bound
 report cursors, operation polling, correlated problem responses and rate headers.
 See `/docs` and the updated `/openapi.yaml`; `/api/v1/` remains the compatibility
 path even though the additive contract identifies itself as 2.1.
+
+### Voice preferences
+
+Apply D1 migration `0020_voice_preferences.sql` before rolling out the dashboard.
+The preference envelope uses the existing `QRS_REPORT_KEY` and is bound to the
+session owner. It stores only the microphone mode, voice switch, engine and preset.
+
+### Optional Live route conversations
+
+Set the Worker variable `ROUTE_LIVE_ENABLED=true` after confirming that the
+existing OpenAI project has access to GPT-Live 1.1 and GPT-6 Luna. The dashboard
+requires a saved, matched route and an authenticated browser session. The Worker
+exchanges a WebRTC offer for an answer with OpenAI. The browser sends microphone
+audio directly to OpenAI and provides periodic route progress through the data
+channel. Web search is disabled. Set project spending controls before rollout.
+The Worker limits new calls to three per user per hour, 30 globally per hour and
+100 per day. The five-minute timer runs in the browser and is not a billing cap.
