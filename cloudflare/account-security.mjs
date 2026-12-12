@@ -71,6 +71,27 @@ export async function securityRoutes(request,env,{principal,limit}){
  if(path==='/api/security/sessions/revoke-others'&&method==='POST'){
   await requireElevated(env,p);await env.DB.batch([q(env,'DELETE FROM sessions WHERE user_id=? AND token_hash!=?',p.user_id,p.session_hash),audit(env,p,'session.revoked_others',p.user_id)]);return json({revoked:true});
  }
+ if(path==='/api/admin/palette-test'&&method==='POST'){
+  if(!await isAdmin(env,p.user_id))fail('admin_required',403);
+  await requireElevated(env,p);
+  const data=await readJSON(request,64);
+  if(!data||Array.isArray(data)||typeof data!=='object'||Object.keys(data).length)fail('invalid_request',400);
+  if(!env.PALETTE_PQ)fail('palette_unavailable',503);
+  await limit(env,'palette-test:global',3,300);
+  await audit(env,p,'palette.self_test',p.user_id).run();
+  try{
+   const result=await env.PALETTE_PQ.fetch('https://palette.internal/self-test',{
+    method:'POST',signal:AbortSignal.timeout(45000)
+   });
+   if(result.ok){
+    const check=await result.json();
+    if(check.ok===true&&check.replayRejected===true&&check.records===1&&
+       check.suite==='QRS-Palette-Worker-v2/ML-KEM-1024+P384/HKDF-SHA-512/AES-256-GCM/ML-DSA-87+SLH-DSA-SHA2-256s')
+      return json({ok:true,replayRejected:true});
+   }
+  }catch{ /* Keep internal diagnostics out of the browser. */ }
+  fail('palette_test_failed',503);
+ }
  if(path==='/api/admin/storage'&&method==='GET'){if(!await isAdmin(env,p.user_id))fail('admin_required',403);await requireElevated(env,p);return json(await reportStorageStatus(env));}
  if(path==='/api/security/activity'&&method==='GET')return json((await q(env,'SELECT action,created_at FROM security_audit WHERE actor_id=? ORDER BY created_at DESC LIMIT 30',p.user_id).all()).results);
  if(path==='/api/keys'&&method==='GET')return json((await q(env,"SELECT id,name,scopes,created_at,expires_at,last_used_at,revoked_at FROM api_keys WHERE user_id=? AND id NOT LIKE 'web:%' ORDER BY created_at DESC LIMIT 100",p.user_id).all()).results);

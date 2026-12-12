@@ -137,3 +137,32 @@ test('passkey challenges bind to the browser, expire, and cannot replay or enrol
  }finally{f.close();}
 });
 test('token refresh preserves a valid browser cookie so parallel tabs remain usable',async()=>{const f=await fixture();try{const c=await client(f);const before=await c.request('/api/home/csrf');assert.equal(before.headers.get('Set-Cookie'),null);assert.equal((await before.json()).csrf_token,c.headers['X-CSRF-Token']);}finally{f.close();}});
+
+test('Palette-PQ runs only a bounded, synthetic, elevated admin self-test',async()=>{
+ const f=await fixture();
+ try{
+  const c=await client(f),path='/api/admin/palette-test';
+  let calls=0;
+  f.env.PALETTE_PQ={fetch:async(url,init)=>{
+   calls++;
+   assert.equal(url,'https://palette.internal/self-test');
+   assert.equal(init.method,'POST');
+   assert.equal(init.body,undefined);
+   assert.equal(init.headers,undefined);
+   return Response.json({ok:true,records:1,replayRejected:calls!==2,extra:'ignored',
+    suite:'QRS-Palette-Worker-v2/ML-KEM-1024+P384/HKDF-SHA-512/AES-256-GCM/ML-DSA-87+SLH-DSA-SHA2-256s'});
+  }};
+  const run=(data={})=>c.request(path,'POST',data);
+  assert.equal((await run()).status,403);
+  await f.DB.prepare("INSERT INTO user_roles VALUES ('owner','admin',1)").run();
+  assert.equal((await run()).status,403);
+  await c.elevate();
+  assert.equal((await run({job:'untrusted'})).status,400);
+  assert.equal(calls,0);
+  assert.deepEqual(await (await run()).json(),{ok:true,replayRejected:true});
+  assert.equal((await run()).status,503);
+  assert.equal((await run()).status,200);
+  assert.equal((await run()).status,429);
+  assert.equal(calls,3);
+ }finally{f.close();}
+});

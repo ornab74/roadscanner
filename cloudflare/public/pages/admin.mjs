@@ -12,3 +12,17 @@ byId('adminActionForm').onsubmit=async event=>{event.preventDefault();const b=by
 overview().catch(e=>message(e.message,true));
 
 document.addEventListener('qrs-admin-content-changed',()=>overview(false).catch(e=>message(e.message,true)));
+
+byId('runPalette').onclick=async event=>{
+ const button=event.currentTarget;
+ button.disabled=true;
+ const output=byId('paletteStatus');
+ output.textContent='Checking access and running the private test…';
+ try{
+  const result=await verified(()=>api('/api/admin/palette-test',{method:'POST',body:'{}'}));
+  if(!result?.ok||!result.replayRejected)throw Error();
+  output.textContent='Passed. The test job decrypted and the duplicate claim was rejected.';
+ }catch(error){
+  output.textContent=error?.status===429?'Test limit reached. Try again in five minutes.':'Test incomplete. Verify admin access and try again.';
+ }finally{button.disabled=false;}
+};

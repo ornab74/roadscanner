@@ -16,9 +16,17 @@ curl -X POST http://localhost:8935/self-test
 
 Deploy only with the dedicated config using
 `npx wrangler deploy --config wrangler.pq.jsonc`. There is no public URL,
-scheduled trigger, production caller or binding to the main application's
+scheduled trigger or direct binding to the main application's
 secrets, D1 database or R2 bucket. A private service binding can issue an
 empty POST to /self-test. Each call performs expensive signing work.
+
+Deploy the private service first, then deploy the site with wrangler.jsonc.
+The main website uses the PALETTE_PQ service binding. In /admin, choose
+**Palette-PQ self-test** and **Run self-test**. The site requires a recently
+verified admin session and CSRF protection, audits the request and allows
+three calls per five-minute window across all admins. It sends no session
+headers or customer data to the private service. Success requires the expected
+suite, one decrypted record and rejection of the duplicate claim.
 
 Each exercise generates ephemeral receiver, producer and hybrid keys in one
 isolate. The signed offer binds the challenge, time window, signing identities,
