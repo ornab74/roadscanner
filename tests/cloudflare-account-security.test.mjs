@@ -95,6 +95,14 @@ test('API keys are named, expiring, one-time, owner-scoped and unusable after ex
  await f.DB.prepare('UPDATE api_keys SET expires_at=NULL WHERE id=?').bind(key.id).run();assert.equal((await c.request('/api/keys/'+key.id,'DELETE')).status,200);assert.equal((await f.request('/api/v1/account',{headers:{Authorization:'Bearer '+key.key}})).status,401);
  }finally{f.close();}
 });
+test('API key issuance rechecks the elevated source session and credentials at the final write',async()=>{
+ for(const change of ['session','elevation','password']){
+  const f=await fixture();try{const c=await client(f);await c.elevate();const batch=f.DB.batch.bind(f.DB);let injected=false;
+   f.DB.batch=async statements=>{if(!injected&&statements.some(s=>s.sql.startsWith('INSERT INTO api_keys('))){injected=true;if(change==='session')await f.DB.prepare("DELETE FROM sessions WHERE user_id='owner'").run();if(change==='elevation')await f.DB.prepare("UPDATE sessions SET elevated_until=0 WHERE user_id='owner'").run();if(change==='password')await f.DB.prepare("UPDATE user_credentials SET password_hash='replaced',password_salt='replaced' WHERE user_id='owner'").run();}return batch(statements);};
+   const r=await c.request('/api/keys','POST',{name:'Racing key',expires_in_days:365});assert.equal(injected,true);assert.equal(r.status,403,change);assert.equal((await f.DB.prepare("SELECT COUNT(*) AS n FROM api_keys WHERE name='Racing key'").first()).n,0,change);assert.equal((await f.DB.prepare("SELECT COUNT(*) AS n FROM security_audit WHERE action='api_key.created'").first()).n,0,change);
+  }finally{f.close();}
+ }
+});
 test('admin grants are atomic and idempotent, require reason, and audit alongside session/key revocation',async()=>{
  const f=await fixture();try{const c=await client(f);await f.DB.prepare("INSERT INTO user_roles VALUES ('owner','admin',1)").run();await c.elevate();const payload={action:'grant_credits',user_id:'other',amount:5,reason:'Test support correction',reference:'support-reference-12345'};
  assert.equal((await c.request('/api/admin/actions','POST',{...payload,amount:101})).status,400);assert.equal((await c.request('/api/admin/actions','POST',payload)).status,200);assert.equal((await c.request('/api/admin/actions','POST',payload)).status,200);assert.equal((await f.DB.prepare("SELECT credits FROM accounts WHERE user_id='other'").first()).credits,7);assert.equal((await f.DB.prepare("SELECT COUNT(*) AS n FROM security_audit WHERE action='admin.grant_credits'").first()).n,1);
