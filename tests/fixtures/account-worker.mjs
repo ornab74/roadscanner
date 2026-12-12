@@ -30,7 +30,7 @@ export async function fixture(){
  const DB=new Database(path),objects=new Map();
  await DB.prepare('UPDATE report_storage_budget SET initialized=1 WHERE id=1').run();let calls=0,fail=false;
  const env={DB,LOCAL_SCANNER_ENABLED:'true',QRS_PASSWORD_PEPPER:'s'.repeat(48),QRS_API_KEY_PEPPER:'p'.repeat(48),QRS_REPORT_KEY:'ab'.repeat(32),REGISTRATION_ENABLED:'true',
-  REPORTS:{async put(k,v){objects.set(k,v);},async get(k){return objects.has(k)?{text:async()=>typeof objects.get(k)==='string'?objects.get(k):new TextDecoder().decode(objects.get(k))}:null;},async delete(k){objects.delete(k);}},
+  REPORTS:{async put(k,v){objects.set(k,v);},async get(k){return objects.has(k)?{text:async()=>typeof objects.get(k)==='string'?objects.get(k):new TextDecoder().decode(objects.get(k))}:null;},async head(k){return objects.has(k)?{}:null;},async delete(k){objects.delete(k);}},
   SCANNER:{idFromName:x=>x,get(){return {async fetch(){calls++;if(fail)throw new Error('test scanner failure');return Response.json({label:'High',schema:'qrs-risk-v1',model:'test-model'});}};}},
  };
  env.REPORTS=guardedReports(env);

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture} from './fixtures/account-worker.mjs';
 import {freeAllowance} from '../cloudflare/free-allowance.mjs';
-const reserve=(f,id,key='key',user='owner',kind='scan',stamp=1)=>f.DB.prepare("INSERT INTO api_requests(id,api_key_id,user_id,idempotency_key,status,lease_expires_at,created_at,updated_at,operation_kind) VALUES (?,?,?,?,'reserved',9999999999,?,? ,?)").bind(id,key,user,id.padEnd(20,'x'),stamp,stamp,kind).run();
+const reserve=(f,id,key='key',user='owner',kind='scan',stamp=1)=>f.DB.prepare("INSERT INTO api_requests(id,api_key_id,user_id,idempotency_key,status,lease_expires_at,created_at,updated_at,operation_kind,billable_started_at) VALUES (?,?,?,?,'reserved',9999999999,?,?,?,NULL)").bind(id,key,user,id.padEnd(20,'x'),stamp,stamp,kind).run();
 async function enabled(f){await f.DB.prepare('UPDATE free_scan_policy SET enabled=1 WHERE id=1').run();await f.DB.prepare('UPDATE accounts SET credits=0').run();await f.DB.prepare("INSERT INTO api_keys(id,user_id,key_hash,created_at) VALUES('web:owner','owner','browserhash',1)").run();}
 test('browser daily and API lifetime pools are separate and account-wide across keys; refunds do not mint credits',async()=>{const f=await fixture();try{await enabled(f);
  for(let i=0;i<5;i++)await reserve(f,'web'+i,'web:owner');await assert.rejects(reserve(f,'web-exhausted','web:owner'),/reservation_not_allowed/);

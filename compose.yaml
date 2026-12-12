@@ -168,7 +168,10 @@ services:
 
   certbot:
     profiles: ["direct-tls"]
-    image: certbot/certbot:v3.0.1
+    # The all-zero default is an intentionally unavailable fail-closed digest.
+    # Direct-TLS operators must set CERTBOT_IMAGE_SHA256 from the independently
+    # verified release manifest before this profile can pull or execute Certbot.
+    image: certbot/certbot@sha256:${CERTBOT_IMAGE_SHA256:-0000000000000000000000000000000000000000000000000000000000000000}
     container_name: ${CERTBOT_CONTAINER:-roadscanner-certbot}
     restart: unless-stopped
     depends_on: [nginx]

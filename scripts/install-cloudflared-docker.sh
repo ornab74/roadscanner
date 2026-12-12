@@ -6,7 +6,7 @@ umask 077
 SERVICE_USER="${SERVICE_USER:-roadscanner}"
 APP_CONTAINER="${APP_CONTAINER:-roadscanner}"
 TUNNEL_CONTAINER="${TUNNEL_CONTAINER:-cloudflared}"
-CLOUDFLARED_IMAGE="${CLOUDFLARED_IMAGE:-cloudflare/cloudflared:latest}"
+CLOUDFLARED_IMAGE="${CLOUDFLARED_IMAGE:-}"
 SECRET_DIR="${SECRET_DIR:-/home/$SERVICE_USER/.config/roadscanner/cloudflared}"
 TOKEN_FILE="$SECRET_DIR/tunnel-token"
 CRED_DIR="${CRED_DIR:-/etc/roadscanner/credentials}"
@@ -16,6 +16,8 @@ RUNTIME_TOKEN_FILE="${RUNTIME_TOKEN_FILE:-/run/user/$SERVICE_UID/roadscanner-sec
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
+[[ "$CLOUDFLARED_IMAGE" =~ ^[^[:space:]@]+@sha256:[0-9a-f]{64}$ ]] \
+  || die "CLOUDFLARED_IMAGE must be an independently verified name@sha256 digest"
 [[ ${EUID:-$(id -u)} -eq 0 ]] || die "run this script with sudo"
 id "$SERVICE_USER" >/dev/null 2>&1 || die "service user '$SERVICE_USER' does not exist"
 
@@ -45,6 +47,7 @@ while IFS= read -r candidate; do
 done < <(dkr inspect "$APP_CONTAINER" \
   --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{println}}{{end}}')
 [[ -n "$APP_NETWORK" ]] || die "could not determine an external Roadscanner Docker network"
+dkr pull "$CLOUDFLARED_IMAGE"
 
 install -d -m 0700 -o root -g root "$CRED_DIR"
 
@@ -107,11 +110,6 @@ fi
 [[ -s "$RUNTIME_TOKEN_FILE" ]] || die "encrypted tunnel token was not materialized"
 printf 'Using encrypted Cloudflare credential (%s at rest).\n' "$CRED_KEY_MODE"
 
-dkr pull "$CLOUDFLARED_IMAGE"
-CLOUDFLARED_RESOLVED="$(dkr image inspect "$CLOUDFLARED_IMAGE" \
-  --format '{{index .RepoDigests 0}}')"
-[[ "$CLOUDFLARED_RESOLVED" =~ @sha256:[0-9a-f]{64}$ ]] \
-  || die "could not resolve an immutable Cloudflared image digest"
 if dkr inspect "$TUNNEL_CONTAINER" >/dev/null 2>&1; then
   dkr rm -f "$TUNNEL_CONTAINER" >/dev/null
 fi
@@ -128,7 +126,7 @@ dkr run -d \
   --security-opt no-new-privileges:true \
   --pids-limit 128 \
   --memory 128m \
-  "$CLOUDFLARED_RESOLVED" \
+  "$CLOUDFLARED_IMAGE" \
   tunnel --no-autoupdate --protocol quic run --post-quantum \
   --token-file /run/secrets/cloudflare-tunnel-token
 

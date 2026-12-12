@@ -26,8 +26,8 @@ export const friendly={
  checkout_already_open:'A checkout is already open for this product. Complete it or wait for its 30-minute expiry.',
  subscription_already_exists:'A subscription already exists. Use Manage subscription.',
  phf_blocked:'The PHF safety filter did not approve this illustration. Change the appearance details and try again.',
- phf_unavailable:'The PHF filter is unavailable. No illustration was delivered; the reserved credit was refunded.',
- image_generation_failed:'The illustration could not be completed. Your reserved credit was refunded.',
+ phf_unavailable:'The PHF filter is unavailable. No illustration was delivered.',
+ image_generation_failed:'The illustration could not be completed.',
  vehicle_changed:'This vehicle changed during your request. Reload the garage and try again.',
  image_processing:'An image request is already processing. Please wait before retrying.',
  vehicle_mode_incompatible:'This vehicle uses a dedicated aircraft or rail briefing, not road GPS guidance.',
@@ -44,10 +44,10 @@ export const friendly={
  rate_limit_exceeded:'Too many attempts. Please wait a few minutes and try again.',
  login_required:'Please log in to continue.',
  insufficient_api_credits:'No eligible scan allowance or paid credits remain. Free browser scans reset at midnight UTC; API trials do not refill. Shared free-use caps may also be exhausted. Purchases are disabled.',
- scan_unavailable:'The scanner is busy or unavailable. Your reserved credit was refunded. Please try again.',
+ scan_unavailable:'The scanner is busy or unavailable. Please try again.',
  home_model_not_configured:'The main-page model is not configured yet.',
  home_model_unavailable:'The homepage model is currently unavailable. Please try again shortly.',
- route_analysis_unavailable:'Route analysis could not finish. Your scan credit was refunded. Please try again.',
+ route_analysis_unavailable:'Route analysis could not finish. Please try again.',
  insufficient_api_credits:'No eligible scan allowance or paid credits remain. Free browser scans reset at midnight UTC; API trials do not refill. Shared free-use caps may also be exhausted. Purchases are disabled.',
  endpoints_outside_map:'Fit both endpoints into the visible map before analyzing.',
  route_model_not_configured:'The route model is not configured.',
@@ -85,7 +85,7 @@ export async function csrfFetch(path,options={}){
 export async function api(path,options={}){
  const response=await csrfFetch(path,{...options,headers:{'Content-Type':'application/json',...options.headers}});
  const value=await response.json().catch(()=>({error:'Unable to read the response. Please try again.'}));
- if(!response.ok){const reasons={output_limit:'The route model reached its response limit.',model_incomplete:'The route model returned an incomplete response.',timeout:'The route analysis timed out.',invalid_output:'The route model returned a response that failed validation.',provider_http_error:'The route model provider is temporarily unavailable.',report_size_limit:'The route report exceeded its storage limit.',imagery_unavailable:'The automatic map imagery could not be captured.'};const detail=value.error==='route_analysis_unavailable'&&reasons[value.failure?.reason];const reference=value.error==='route_analysis_unavailable'&&/^[a-f0-9-]{36}$/.test(value.failure?.operation_id??'')?' Reference: '+value.failure.operation_id:'';throw Object.assign(new Error((detail?detail+' Your scan credit was refunded. Please try again.':friendly[value.error]??value.error??'Request failed. Please try again.')+reference),{status:response.status,code:value.error,failure:value.failure});}
+ if(!response.ok){const reasons={output_limit:'The route model reached its response limit.',model_incomplete:'The route model returned an incomplete response.',timeout:'The route analysis timed out.',invalid_output:'The route model returned a response that failed validation.',provider_http_error:'The route model provider is temporarily unavailable.',report_size_limit:'The route report exceeded its storage limit.',imagery_unavailable:'The automatic map imagery could not be captured.'};const detail=value.error==='route_analysis_unavailable'&&reasons[value.failure?.reason],settlement=value.credit_refunded===true?' Your reserved credit was refunded.':value.credit_refunded===false?' The attempt used one credit because provider work had started.':'';const reference=value.error==='route_analysis_unavailable'&&/^[a-f0-9-]{36}$/.test(value.failure?.operation_id??'')?' Reference: '+value.failure.operation_id:'';throw Object.assign(new Error((detail?detail+' Please try again.':friendly[value.error]??value.error??'Request failed. Please try again.')+settlement+reference),{status:response.status,code:value.error,failure:value.failure});}
  return value;
 }
 export async function session(){

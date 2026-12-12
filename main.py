@@ -3,6 +3,7 @@ import logging
 import httpx
 import sqlite3
 import importlib
+from contextlib import contextmanager
 from typing import Any, Tuple, Callable, Dict, List, Union, Optional, Mapping, Iterator, cast
 from collections import deque
 
@@ -135,6 +136,22 @@ from qrs_billing import (
     verify_stripe_signature,
 )
 from qrs_internal_auth import sign_request, verify_response
+from qrs_registration import (
+    REGISTRATION_HASH_SLOT_LIMIT,
+    consume_registration_admission,
+    release_registration_admission,
+    reserve_registration_admission,
+)
+from qrs_reverse_geocode import (
+    ReverseGeocodeAdmissionPolicy,
+    acquire_reverse_geocode_provider,
+    get_cached_reverse_geocode,
+    initialize_reverse_geocode_storage,
+    put_cached_reverse_geocode,
+    record_reverse_geocode_provider_result,
+    release_reverse_geocode_provider,
+    reserve_reverse_geocode_request,
+)
 from qrs_validation import (
     ScanValidationError,
     ValidatedScan,
@@ -835,6 +852,13 @@ API_RATE_LIMIT_WINDOW_SECONDS = 60
 API_RESERVATION_TIMEOUT_SECONDS = max(
     300, min(86400, int(os.getenv("QRS_API_RESERVATION_TIMEOUT_SECONDS", "900")))
 )
+REGISTRATION_FAILURE_MESSAGE = "Registration could not be completed. Please try again."
+# The SQLite admission row is the cross-process semaphore. This local guard
+# and filesystem lock enforce the same one-hash budget for threads and workers.
+_REGISTRATION_HASH_SEMAPHORE = threading.BoundedSemaphore(
+    REGISTRATION_HASH_SLOT_LIMIT
+)
+_REGISTRATION_HASH_LOCK_PATH = DATA_DIR / ".registration-hash.lock"
 STRIPE_API_VERSION = "2026-02-25.clover"
 STRIPE_CREDIT_PACK_SIZE = max(1, int(os.getenv("QRS_CREDIT_PACK_SIZE", "100")))
 STRIPE_PRO_MONTHLY_CREDITS = max(1, int(os.getenv("QRS_PRO_MONTHLY_CREDITS", "1000")))
@@ -3769,6 +3793,7 @@ def create_tables():
         cursor.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_rate_limits_user_id ON rate_limits(user_id)"
         )
+        initialize_reverse_geocode_storage(db)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS login_rate_limits (
                 bucket TEXT PRIMARY KEY,
@@ -3781,6 +3806,38 @@ def create_tables():
         cursor.execute("""
             CREATE INDEX IF NOT EXISTS idx_login_rate_limits_updated_at
             ON login_rate_limits(updated_at)
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS registration_rate_limits (
+                bucket TEXT PRIMARY KEY,
+                request_count INTEGER NOT NULL DEFAULT 0,
+                window_started INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_registration_rate_limits_updated_at
+            ON registration_rate_limits(updated_at)
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS registration_admissions (
+                token TEXT PRIMARY KEY,
+                ip_bucket TEXT NOT NULL,
+                username TEXT NOT NULL,
+                invite_id INTEGER,
+                expires_at INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                FOREIGN KEY (invite_id) REFERENCES invite_codes(id)
+            )
+        """)
+        cursor.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_registration_admissions_invite
+            ON registration_admissions(invite_id)
+            WHERE invite_id IS NOT NULL
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_registration_admissions_expires_at
+            ON registration_admissions(expires_at)
         """)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS webauthn_credentials (
@@ -7920,8 +7977,33 @@ def reverse_geocode(lat: float, lon: float) -> str:
 
 REVGEOCODE_ONLINE_V1 = True
 
-_REVGEOCODE_CACHE: dict[tuple[int, int], tuple[float, dict]] = {}
-_REVGEOCODE_CACHE_TTL_S: int = int(os.getenv("REVGEOCODE_CACHE_TTL_S", "86400"))
+_REVGEOCODE_CACHE_TTL_S = max(
+    30, min(604800, int(os.getenv("REVGEOCODE_CACHE_TTL_S", "86400")))
+)
+_REVGEOCODE_CACHE_MAX_ENTRIES = max(
+    128, min(10000, int(os.getenv("REVGEOCODE_CACHE_MAX_ENTRIES", "4096")))
+)
+_REVGEOCODE_ADMISSION_POLICY = ReverseGeocodeAdmissionPolicy(
+    user_limit=max(1, min(60, int(os.getenv("REVGEOCODE_USER_RATE_LIMIT", "12")))),
+    ip_limit=max(1, min(180, int(os.getenv("REVGEOCODE_IP_RATE_LIMIT", "30")))),
+    global_limit=max(1, min(600, int(os.getenv("REVGEOCODE_GLOBAL_RATE_LIMIT", "120")))),
+    window_seconds=max(
+        10, min(3600, int(os.getenv("REVGEOCODE_RATE_WINDOW_SECONDS", "60")))
+    ),
+)
+_REVGEOCODE_PROVIDER_CONCURRENCY = max(
+    1, min(8, int(os.getenv("REVGEOCODE_PROVIDER_CONCURRENCY", "2")))
+)
+_REVGEOCODE_PROVIDER_TIMEOUT_S = max(
+    1.0, min(5.0, float(os.getenv("REVGEOCODE_PROVIDER_TIMEOUT_S", "4")))
+)
+_REVGEOCODE_PROVIDER_FAILURE_THRESHOLD = max(
+    1, min(10, int(os.getenv("REVGEOCODE_PROVIDER_FAILURE_THRESHOLD", "3")))
+)
+_REVGEOCODE_PROVIDER_CIRCUIT_S = max(
+    10, min(300, int(os.getenv("REVGEOCODE_PROVIDER_CIRCUIT_S", "30")))
+)
+_REVGEOCODE_PROVIDER_RESPONSE_MAX_BYTES = 128 * 1024
 _NOMINATIM_URL: str = os.getenv("NOMINATIM_URL", "https://nominatim.openstreetmap.org/reverse")
 _NOMINATIM_UA: str = os.getenv("NOMINATIM_USER_AGENT", "roadscanner/1.0")
 
@@ -7929,7 +8011,11 @@ def _revgeo_cache_key(lat: float, lon: float) -> tuple[int, int]:
 
     return (int(round(lat * 1e5)), int(round(lon * 1e5)))
 
-async def reverse_geocode_nominatim(lat: float, lon: float, timeout_s: float = 8.0) -> Optional[dict]:
+async def reverse_geocode_nominatim(
+    lat: float,
+    lon: float,
+    timeout_s: float = _REVGEOCODE_PROVIDER_TIMEOUT_S,
+) -> Optional[dict]:
 
     if str(os.getenv("DISABLE_NOMINATIM", "0")).lower() in ("1", "true", "yes", "on"):
         return None
@@ -7939,15 +8025,27 @@ async def reverse_geocode_nominatim(lat: float, lon: float, timeout_s: float = 8
         return None
 
     key = _revgeo_cache_key(lat, lon)
-    now = time.time()
+    cache_key = f"{key[0]}:{key[1]}"
     try:
-        hit = _REVGEOCODE_CACHE.get(key)
-        if hit:
-            ts, data = hit
-            if (now - ts) <= max(30.0, float(_REVGEOCODE_CACHE_TTL_S)):
-                return data
-    except Exception:
-        pass
+        cached = get_cached_reverse_geocode(DB_FILE, cache_key)
+    except sqlite3.Error:
+        logger.warning("Shared reverse-geocode cache lookup failed", exc_info=True)
+        cached = None
+    if cached is not None:
+        return cached
+
+    try:
+        lease_token = acquire_reverse_geocode_provider(
+            DB_FILE,
+            "nominatim",
+            max_concurrency=_REVGEOCODE_PROVIDER_CONCURRENCY,
+            lease_seconds=int(_REVGEOCODE_PROVIDER_TIMEOUT_S) + 2,
+        )
+    except sqlite3.Error:
+        logger.warning("Reverse-geocode provider admission failed", exc_info=True)
+        return None
+    if not lease_token:
+        return None
 
     params = {
         "format": "jsonv2",
@@ -7961,21 +8059,64 @@ async def reverse_geocode_nominatim(lat: float, lon: float, timeout_s: float = 8
         "Accept": "application/json",
     }
 
+    data: Optional[dict] = None
+    provider_succeeded = False
     try:
-        async with httpx.AsyncClient(timeout=timeout_s, headers=headers, follow_redirects=True) as ac:
-            r = await ac.get(_NOMINATIM_URL, params=params)
-            if r.status_code != 200:
-                return None
-            data = r.json() if r.text else None
-            if not isinstance(data, dict):
-                return None
+        bounded_timeout = max(1.0, min(float(timeout_s), _REVGEOCODE_PROVIDER_TIMEOUT_S))
+        async with httpx.AsyncClient(
+            timeout=bounded_timeout,
+            headers=headers,
+            follow_redirects=True,
+        ) as ac:
+            async with ac.stream("GET", _NOMINATIM_URL, params=params) as response:
+                content_length = response.headers.get("content-length", "")
+                declared_too_large = (
+                    content_length.isdigit()
+                    and int(content_length) > _REVGEOCODE_PROVIDER_RESPONSE_MAX_BYTES
+                )
+                if response.status_code == 200 and not declared_too_large:
+                    body = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        if len(body) + len(chunk) > _REVGEOCODE_PROVIDER_RESPONSE_MAX_BYTES:
+                            body.clear()
+                            break
+                        body.extend(chunk)
+                    if body:
+                        candidate = json.loads(bytes(body))
+                        if isinstance(candidate, dict):
+                            data = candidate
+                            provider_succeeded = True
     except Exception:
+        data = None
+    finally:
+        try:
+            record_reverse_geocode_provider_result(
+                DB_FILE,
+                "nominatim",
+                succeeded=provider_succeeded,
+                failure_threshold=_REVGEOCODE_PROVIDER_FAILURE_THRESHOLD,
+                circuit_open_seconds=_REVGEOCODE_PROVIDER_CIRCUIT_S,
+            )
+        except sqlite3.Error:
+            logger.warning("Reverse-geocode circuit update failed", exc_info=True)
+        try:
+            release_reverse_geocode_provider(DB_FILE, lease_token)
+        except sqlite3.Error:
+            logger.warning("Reverse-geocode provider lease release failed", exc_info=True)
+
+    if data is None:
         return None
 
     try:
-        _REVGEOCODE_CACHE[key] = (now, data)
-    except Exception:
-        pass
+        put_cached_reverse_geocode(
+            DB_FILE,
+            cache_key,
+            data,
+            ttl_seconds=_REVGEOCODE_CACHE_TTL_S,
+            max_entries=_REVGEOCODE_CACHE_MAX_ENTRIES,
+        )
+    except sqlite3.Error:
+        logger.warning("Shared reverse-geocode cache update failed", exc_info=True)
     return data
 
 def _pick_first(addr: dict, keys: list[str]) -> str:
@@ -8115,7 +8256,13 @@ Rules:
 - No quotes.
 - No extra words.
 """.strip()
-async def fetch_street_name_llm(lat: float, lon: float, preferred_model: Optional[str] = None) -> str:
+async def fetch_street_name_llm(
+    lat: float,
+    lon: float,
+    preferred_model: Optional[str] = None,
+    *,
+    allow_model_provider: bool = True,
+) -> str:
 
 
 
@@ -8131,6 +8278,11 @@ async def fetch_street_name_llm(lat: float, lon: float, preferred_model: Optiona
             offline_line = ""
 
     base_guess = online_line or offline_line or "Unknown Location"
+
+    # The interactive reverse-geocode route is not metered, so it uses the
+    # deterministic provider/local result and cannot spend model-provider quota.
+    if not allow_model_provider:
+        return base_guess
 
  
     addr = (nom_data.get("address") if isinstance(nom_data, dict) else None) or {}
@@ -8416,6 +8568,23 @@ def generate_invite_code(length=24, use_checksum=True):
 
     return invite_code
 
+
+@contextmanager
+def _registration_hash_slot():
+    """Serialize registration hashes across threads and Gunicorn workers."""
+    with _REGISTRATION_HASH_SEMAPHORE:
+        if fcntl is None:
+            # SQLite admission remains cross-process on platforms without flock.
+            yield
+            return
+        with open(_REGISTRATION_HASH_LOCK_PATH, "a+b") as lock_file:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
 def register_user(username, password, invite_code=None):
     username = sanitize_input(username)
     password = sanitize_password(password)
@@ -8443,85 +8612,102 @@ def register_user(username, password, invite_code=None):
             logger.warning("User '%s' provided an invalid invite code format.", username)
             return False, "Invalid invite code format."
 
-    hashed_password = ph.hash(password)
-    preferred_model_encrypted = encrypt_data('openai')
-    preferred_language_encrypted = encrypt_data('en')
+    try:
+        admission, denial_reason, retry_after = reserve_registration_admission(
+            DB_FILE,
+            _require_secret_bytes(SECRET_KEY),
+            str(request.remote_addr or "unknown").strip(),
+            username,
+            invite_code,
+            registration_enabled,
+        )
+    except sqlite3.Error:
+        logger.exception("Registration admission failed for user '%s'.", username)
+        return False, REGISTRATION_FAILURE_MESSAGE
 
-    with sqlite3.connect(DB_FILE) as db:
-        cursor = db.cursor()
-        try:
-            db.execute("BEGIN")
+    if admission is None:
+        logger.warning(
+            "Registration admission denied for user '%s' (%s, retry_after=%s).",
+            username,
+            denial_reason,
+            retry_after,
+        )
+        return False, REGISTRATION_FAILURE_MESSAGE
 
-            cursor.execute("SELECT 1 FROM users WHERE username = ?",
-                           (username, ))
-            if cursor.fetchone():
-                logger.warning(
-                    f"Registration failed: Username '{username}' is already taken."
-                )
-                db.rollback()
-                return False, "Error Try Again"
+    try:
+        with _registration_hash_slot():
+            hashed_password = ph.hash(password)
+        preferred_model_encrypted = encrypt_data('openai')
+        preferred_language_encrypted = encrypt_data('en')
 
-            if not registration_enabled:
-                cursor.execute(
-                    "SELECT id, is_used FROM invite_codes WHERE code = ?",
-                    (invite_code, ))
-                row = cursor.fetchone()
-                if not row:
-                    logger.warning("User '%s' provided an invalid invite code.", username)
-                    db.rollback()
-                    return False, "Invalid invite code."
-                if row[1]:
+        with sqlite3.connect(DB_FILE) as db:
+            cursor = db.cursor()
+            try:
+                db.execute("BEGIN IMMEDIATE")
+
+                cursor.execute("SELECT 1 FROM users WHERE username = ?",
+                               (username, ))
+                if cursor.fetchone():
                     logger.warning(
-                        f"User '{username}' attempted to reuse invite code ID {row[0]}."
+                        "Registration eligibility changed for user '%s'.", username
                     )
                     db.rollback()
-                    return False, "Invite code has already been used."
+                    return False, REGISTRATION_FAILURE_MESSAGE
+
+                if not consume_registration_admission(db, admission, username):
+                    logger.warning(
+                        "Registration admission expired for user '%s'.", username
+                    )
+                    db.rollback()
+                    return False, REGISTRATION_FAILURE_MESSAGE
+
+                is_admin = 0
+
                 cursor.execute(
-                    "UPDATE invite_codes SET is_used = 1 WHERE id = ?",
-                    (row[0], ))
-                logger.debug(
-                    f"Invite code ID {row[0]} used by user '{username}'.")
-
-            is_admin = 0
-
-            cursor.execute(
-                "INSERT INTO users (username, password, is_admin, preferred_model, preferred_language) VALUES (?, ?, ?, ?, ?)",
-                (username, hashed_password, is_admin,
-                 preferred_model_encrypted, preferred_language_encrypted))
-            user_id = cursor.lastrowid
-            preferred_language_setting = (
-                encrypt_data(
-                    "en",
-                    ctx={"domain": "user_settings", "field": f"{user_id}:preferred_language"},
+                    "INSERT INTO users (username, password, is_admin, preferred_model, preferred_language) VALUES (?, ?, ?, ?, ?)",
+                    (username, hashed_password, is_admin,
+                     preferred_model_encrypted, preferred_language_encrypted))
+                user_id = cursor.lastrowid
+                preferred_language_setting = (
+                    encrypt_data(
+                        "en",
+                        ctx={"domain": "user_settings", "field": f"{user_id}:preferred_language"},
+                    )
+                    or preferred_language_encrypted
+                    or "en"
                 )
-                or preferred_language_encrypted
-                or "en"
-            )
-            cursor.execute(
-                """
-                INSERT OR REPLACE INTO user_settings (user_id, setting_key, setting_value, updated_at)
-                VALUES (?, 'preferred_language', ?, ?)
-                """,
-                (user_id, preferred_language_setting, datetime.now(timezone.utc).isoformat()),
-            )
-            logger.debug(
-                f"User '{username}' registered successfully with user_id {user_id}."
-            )
+                cursor.execute(
+                    """
+                    INSERT OR REPLACE INTO user_settings (user_id, setting_key, setting_value, updated_at)
+                    VALUES (?, 'preferred_language', ?, ?)
+                    """,
+                    (user_id, preferred_language_setting, datetime.now(timezone.utc).isoformat()),
+                )
+                logger.debug(
+                    f"User '{username}' registered successfully with user_id {user_id}."
+                )
 
-            db.commit()
+                db.commit()
 
-        except sqlite3.IntegrityError as e:
-            db.rollback()
-            logger.error(
-                f"Database integrity error during registration for user '{username}': {e}",
-                exc_info=True)
-            return False, "Registration failed due to a database error."
-        except Exception as e:
-            db.rollback()
-            logger.error(
-                f"Unexpected error during registration for user '{username}': {e}",
-                exc_info=True)
-            return False, "An unexpected error occurred during registration."
+            except sqlite3.IntegrityError as e:
+                db.rollback()
+                logger.error(
+                    f"Database integrity error during registration for user '{username}': {e}",
+                    exc_info=True)
+                return False, REGISTRATION_FAILURE_MESSAGE
+            except Exception as e:
+                db.rollback()
+                logger.error(
+                    f"Unexpected error during registration for user '{username}': {e}",
+                    exc_info=True)
+                return False, REGISTRATION_FAILURE_MESSAGE
+    finally:
+        try:
+            release_registration_admission(DB_FILE, admission)
+        except sqlite3.Error:
+            logger.exception(
+                "Unable to release registration admission for user '%s'.", username
+            )
 
     _establish_authenticated_session(username, False, "password")
     logger.debug(
@@ -12748,6 +12934,15 @@ def view_report(report_id):
     report_language = normalize_language_key(report.get('language', 'en'))
     ui_messages = get_ui_messages(report_language)
     speech_locale = language_locale(report_language)
+    report_speech_details = {
+        "date": report['timestamp'],
+        "location": f"{report['latitude']}, {report['longitude']}",
+        "nearest_city": report['street_name'],
+        "vehicle_type": report['vehicle_type'],
+        "destination": report['destination'],
+        "model_used": report['model_used'],
+        "language": language_label(report_language),
+    }
 
     return render_template_string(r"""
 <!DOCTYPE html>
@@ -12895,6 +13090,7 @@ def view_report(report_id):
     const REPORT_LANGUAGE = {{ report_language | tojson }};
     const SPEECH_LOCALE = {{ speech_locale | tojson }};
     const UI_MESSAGES = {{ ui_messages | tojson }};
+    const REPORT_DETAILS = {{ report_speech_details | tojson }};
     let utterances = [];
     let currentUtteranceIndex = 0;
     let isSpeaking = false;
@@ -13117,15 +13313,15 @@ def view_report(report_id):
         const reportContentElement = document.getElementById('reportMarkdown');
         if (!reportContentElement) return;
         const reportContent = reportContentElement.innerText || '';
-        const routeDetails = `
-            {{ ui_messages.date }}: {{ report['timestamp'] }}.
-            {{ ui_messages.location }}: {{ report['latitude'] }}, {{ report['longitude'] }}.
-            {{ ui_messages.nearest_city }}: {{ report['street_name'] }}.
-            {{ ui_messages.vehicle_type }}: {{ report['vehicle_type'] }}.
-            {{ ui_messages.destination }}: {{ report['destination'] }}.
-            {{ ui_messages.model_used }}: {{ report['model_used'] }}.
-            {{ ui_messages.language }}: {{ language_label(report.get('language', 'en')) }}.
-        `;
+        const routeDetails = [
+            [UI_MESSAGES.date, REPORT_DETAILS.date],
+            [UI_MESSAGES.location, REPORT_DETAILS.location],
+            [UI_MESSAGES.nearest_city, REPORT_DETAILS.nearest_city],
+            [UI_MESSAGES.vehicle_type, REPORT_DETAILS.vehicle_type],
+            [UI_MESSAGES.destination, REPORT_DETAILS.destination],
+            [UI_MESSAGES.model_used, REPORT_DETAILS.model_used],
+            [UI_MESSAGES.language, REPORT_DETAILS.language],
+        ].map((detail) => String(detail[0]) + ': ' + String(detail[1]) + '.').join(' ');
         const combinedText = preprocessText(reportContent + ' ' + routeDetails);
         const sentences = splitIntoSentences(combinedText).filter(s => s.length > 1);
         if (!sentences.length) {
@@ -13222,6 +13418,7 @@ def view_report(report_id):
                                   report_language=report_language,
                                   speech_locale=speech_locale,
                                   ui_messages=ui_messages,
+                                  report_speech_details=report_speech_details,
                                   wheel_color=wheel_color)
 
 
@@ -14467,12 +14664,36 @@ async def reverse_geocode_route():
         lon = parse_safe_float(lon_str)
     except ValueError:
         return jsonify({"error": "Invalid coordinates"}), 400
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        return jsonify({"error": "Invalid coordinates"}), 400
 
     username = session.get("username", "")
     user_id = get_user_id(username) if username else None
-    preferred = get_user_preferred_model(user_id) if user_id else "openai"
+    if user_id is None:
+        return jsonify({"error": "User not found"}), 404
 
-    location = await fetch_street_name_llm(lat, lon, preferred_model=preferred)
+    try:
+        admission = reserve_reverse_geocode_request(
+            DB_FILE,
+            user_id=int(user_id),
+            client_ip=request.remote_addr,
+            policy=_REVGEOCODE_ADMISSION_POLICY,
+        )
+    except sqlite3.Error:
+        logger.exception("Reverse-geocode admission storage unavailable")
+        return jsonify({"error": "Reverse geocoding unavailable"}), 503
+    if not admission.allowed:
+        response = jsonify({"error": "Rate limit exceeded. Try again later."})
+        response.headers["Retry-After"] = str(
+            _REVGEOCODE_ADMISSION_POLICY.window_seconds
+        )
+        return response, 429
+
+    location = await fetch_street_name_llm(
+        lat,
+        lon,
+        allow_model_provider=False,
+    )
     return jsonify({"street_name": location}), 200
 
 

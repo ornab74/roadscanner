@@ -2,7 +2,7 @@ import {validateEndpointRoute,endpointRouteProducts} from './endpoint-route.mjs'
 import {freeAllowance} from './free-allowance.mjs';
 import {onboardingRoutes} from './onboarding.mjs';
 import {hasSecurityKeys,beginPasswordFactor,factorPolicySQL} from './login-factor.mjs';
-import {guardedReports,ensureReportCapacity} from './report-storage.mjs';
+import {guardedReports,ensureReportCapacity,cleanupExpiredReports} from './report-storage.mjs';
 import {legalRoutes,validateTermsAcceptance,acceptanceStatement} from './legal.mjs';
 import {configuredEnvironment,enforceFeature,adminContentRoutes,publicBlog,publicSettings} from './admin-content.mjs';
 import {billingRoutes,billingWebhook} from './billing.mjs';
@@ -21,12 +21,14 @@ import {publicHomeCSRF,publicHomePreview} from './public-home.mjs';
 import { cookieValue,hmac,sha256,randomToken,passwordHash,verifyPassword,sameSecret,readJSON,validateScan,encryptReport,decryptReport } from './security.mjs';
 import { assessWithOpenAI } from './openai.mjs';
 import { boundedBody } from './internal-auth.mjs';
+import {beginBillableWork} from './billable-work.mjs';
 const now=()=>Math.floor(Date.now()/1000);
 const json=(data,status=200,headers={})=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
 const fail=(message,status)=>{throw Object.assign(new Error(message),{status});};
 const query=(env,sql,...args)=>env.DB.prepare(sql).bind(...args);
 const reportPath=(user,id)=>`reports/${user}/${id}.json`;
 const homePath=(user,id)=>`reports/${user}/home-${id}.json`;
+const REPORT_RETENTION_SECONDS=90*86400;
 
 async function homeAssessment(request,env){
   browserOrigin(request);const p=await principal(request,env);
@@ -42,7 +44,7 @@ async function homeAssessment(request,env){
     if(object)return json({...await decryptReport(env.QRS_REPORT_KEY,p.user_id,'home:'+existing.id,await object.text()),cached:true});
     await query(env,"UPDATE home_assessments SET status='failed',lease_expires_at=0 WHERE id=? AND status='completed'",existing.id).run();
   }
-  await ensureReportCapacity(env);
+  await ensureReportCapacity(env,p.user_id);
   const id=crypto.randomUUID();
   const claimed=await query(env,`INSERT INTO home_assessments(id,user_id,source_request_id,model,status,lease_expires_at,created_at,updated_at)
     VALUES (?,?,?,?,'reserved',?,?,?)
@@ -64,7 +66,7 @@ async function homeAssessment(request,env){
       result=await assessWithOpenAI(env.OPENAI_API_KEY,model,context);
     }
     const payload={...result,source_report_id:source.report_id,source_created_at:source.created_at,source:context.source,created_at:now()};
-    await env.REPORTS.put(homePath(p.user_id,claimed.id),await encryptReport(env.QRS_REPORT_KEY,p.user_id,'home:'+claimed.id,payload),{httpMetadata:{contentType:'application/json'}});
+    await env.REPORTS.put(homePath(p.user_id,claimed.id),await encryptReport(env.QRS_REPORT_KEY,p.user_id,'home:'+claimed.id,payload),{httpMetadata:{contentType:'application/json'}},{ownerId:p.user_id,expiresAt:source.created_at+REPORT_RETENTION_SECONDS});
     await query(env,"UPDATE home_assessments SET status='completed',updated_at=? WHERE id=? AND status='reserved'",now(),claimed.id).run();
     return json({...payload,cached:false});
   }catch(e){
@@ -129,22 +131,24 @@ async function runScan(request,env,p){
   await limit(env,'scan:'+keyID,20,60);
   const existing=await query(env,'SELECT id,status,operation_kind FROM api_requests WHERE api_key_id=? AND idempotency_key=?',keyID,idem).first();
   if(existing){if(existing.operation_kind!=='scan')fail('idempotency_conflict',409);return replay(request,env,p,existing);}
-  await ensureReportCapacity(env);
+  await ensureReportCapacity(env,p.user_id);
   // API keys and browser scans share one account budget for new inference work.
   await limit(env,'scan-user:'+p.user_id,20,60);
-  const id=crypto.randomUUID();let reservation;
+  const id=crypto.randomUUID(),createdAt=now();let reservation;
   try{
-    reservation=await query(env,`INSERT INTO api_requests(id,api_key_id,user_id,idempotency_key,status,lease_expires_at,created_at,updated_at)
-      VALUES (?,?,?,?,'reserved',?,?,?) RETURNING rowid`,id,keyID,p.user_id,idem,now()+900,now(),now()).first();
+    reservation=await query(env,`INSERT INTO api_requests(id,api_key_id,user_id,idempotency_key,status,lease_expires_at,created_at,updated_at,billable_started_at)
+      VALUES (?,?,?,?,'reserved',?,?,?,NULL) RETURNING rowid`,id,keyID,p.user_id,idem,createdAt+900,createdAt,createdAt).first();
   }catch(e){
     const race=await query(env,'SELECT id,status,operation_kind FROM api_requests WHERE api_key_id=? AND idempotency_key=?',keyID,idem).first();
     if(race){if(race.operation_kind!=='scan')fail('idempotency_conflict',409);return replay(request,env,p,race);}
     if(String(e).includes('api_key_no_longer_valid'))fail('invalid_api_key',401);if(String(e).includes('billing_account_restricted'))fail('billing_account_restricted',403);if(String(e).includes('reservation_not_allowed'))fail('insufficient_api_credits',402);
     throw e;
   }
+  let billableStarted=false;
   try{
     const scene={...Object.fromEntries(['vehicle_type','destination','road_type','weather','traffic','obstacles','sensor_notes'].map(k=>[k,scan[k]])),location:`${scan.latitude}, ${scan.longitude}`};
     let classified,assessment;
+    await beginBillableWork(env,id,now());billableStarted=true;
     if(scan.model==='openai'){
       assessment=await assessWithOpenAI(env.OPENAI_API_KEY,env.OPENAI_SCAN_MODEL??'gpt-5.5',{source:'user_supplied_observations',observations:scan});
       classified={label:assessment.harm_level,schema:'qrs-risk-v1',model:assessment.model_used};
@@ -160,14 +164,14 @@ async function runScan(request,env,p){
       observations:scan,
       ...(assessment?{provider_assessment:assessment}:{}),
       language_audit:{requested:'en',actual:'en'},provenance:{source:'user_supplied_observations',model:classified.model}};
-    await env.REPORTS.put(reportPath(p.user_id,id),await encryptReport(env.QRS_REPORT_KEY,p.user_id,id,payload),{httpMetadata:{contentType:'application/json'}});
+    await env.REPORTS.put(reportPath(p.user_id,id),await encryptReport(env.QRS_REPORT_KEY,p.user_id,id,payload),{httpMetadata:{contentType:'application/json'}},{ownerId:p.user_id,expiresAt:createdAt+REPORT_RETENTION_SECONDS});
     const result=await query(env,"UPDATE api_requests SET status='completed',updated_at=? WHERE id=? AND status='reserved'",now(),id).run();
     if(result.meta.changes!==1)throw new Error('Settlement failed');
     return json(payload);
   }catch(e){
     await query(env,"UPDATE api_requests SET status='refunded',updated_at=? WHERE id=? AND status='reserved'",now(),id).run();
     console.error('scan_failed',id);
-    fail('scan_unavailable',503);
+    throw Object.assign(new Error('scan_unavailable'),{status:503,credit_refunded:!billableStarted,credits_used:billableStarted?1:0});
   }
 }
 async function runVisualRoute(request,env,p){
@@ -180,22 +184,24 @@ async function runVisualRoute(request,env,p){
   await query(env,'INSERT OR IGNORE INTO api_keys(id,user_id,key_hash,created_at) VALUES (?,?,?,?)',keyID,p.user_id,await hmac(env.QRS_API_KEY_PEPPER,'web-session-v1:'+p.user_id),now()).run();
   const prior=await query(env,'SELECT id,status,operation_kind FROM api_requests WHERE api_key_id=? AND idempotency_key=?',keyID,idem).first();if(prior){if(prior.operation_kind!=='route')fail('idempotency_conflict',409);if(prior.status==='refunded')fail('route_analysis_failed',409);return replay(request,env,p,prior);}
   await limit(env,'visual-route:'+p.user_id,env.SITE_SETTINGS?.route_user_hour??6,3600);await limit(env,'visual-route-global',env.SITE_SETTINGS?.route_global_hour??60,3600);
-  await ensureReportCapacity(env);
-  const id=crypto.randomUUID();let reservation;
-  try{reservation=await query(env,`INSERT INTO api_requests(id,api_key_id,user_id,idempotency_key,status,lease_expires_at,created_at,updated_at,operation_kind) VALUES (?,?,?,?,'reserved',?,?,?,'route') RETURNING rowid`,id,keyID,p.user_id,idem,now()+900,now(),now()).first();}
+  await ensureReportCapacity(env,p.user_id);
+  const id=crypto.randomUUID(),createdAt=now();let reservation;
+  try{reservation=await query(env,`INSERT INTO api_requests(id,api_key_id,user_id,idempotency_key,status,lease_expires_at,created_at,updated_at,operation_kind,billable_started_at) VALUES (?,?,?,?,'reserved',?,?,?,'route',NULL) RETURNING rowid`,id,keyID,p.user_id,idem,createdAt+900,createdAt,createdAt).first();}
   catch(e){const race=await query(env,'SELECT id,status,operation_kind FROM api_requests WHERE api_key_id=? AND idempotency_key=?',keyID,idem).first();if(race){if(race.operation_kind!=='route')fail('idempotency_conflict',409);return replay(request,env,p,race);}if(String(e).includes('api_key_no_longer_valid'))fail('invalid_api_key',401);if(String(e).includes('billing_account_restricted'))fail('billing_account_restricted',403);if(String(e).includes('reservation_not_allowed'))fail('insufficient_api_credits',402);throw e;}
+  let billableStarted=false;
   try{
+    await beginBillableWork(env,id,now());billableStarted=true;
     const assessment=await analyzeVisualRoute(env,input);
     const scores=assessment.segments.map(s=>s.risk_score).filter(Number.isFinite),peak=scores.length?Math.max(...scores):null;
     const payload={...assessment,...(endpointOnly?endpointRouteProducts(assessment,input):{}),operation_id:id,report_id:reservation.rowid,result:assessment.summary,harm_level:peak===null?'Unknown':peak<40?'Low':peak<75?'Medium':'High',language:'en',start:input.start,destination:input.destination,mode:input.mode,vehicle:input.vehicle?{id:input.vehicle.id,name:input.vehicle.name,kind:input.vehicle.kind,specs:input.vehicle.specs}:null};
     if(assessment.status==='needs_context'){
       const failure=assessment.alignment_failure?{operation_id:id,stage:'road_alignment',reason:assessment.alignment_failure.code}:null;
       await query(env,"UPDATE api_requests SET status='refunded',response_json=?,updated_at=? WHERE id=? AND status='reserved'",failure?JSON.stringify({error:'route_alignment_failed',failure}):null,now(),id).run();if(failure)console.warn('route_alignment_failed',failure);
-      return json({...payload,report_id:null,scan_credit_refunded:true,credits_used:0});
+      return json({...payload,report_id:null,scan_credit_refunded:false,credits_used:1});
     }
-    await env.REPORTS.put(reportPath(p.user_id,id),await encryptReport(env.QRS_REPORT_KEY,p.user_id,id,payload),{httpMetadata:{contentType:'application/json'}});
+    await env.REPORTS.put(reportPath(p.user_id,id),await encryptReport(env.QRS_REPORT_KEY,p.user_id,id,payload),{httpMetadata:{contentType:'application/json'}},{ownerId:p.user_id,expiresAt:createdAt+REPORT_RETENTION_SECONDS});
     const settled=await query(env,"UPDATE api_requests SET status='completed',updated_at=? WHERE id=? AND status='reserved'",now(),id).run();if(settled.meta.changes!==1)throw new Error('Route settlement failed');return json(payload);
-  }catch(e){const failure=routeFailure(e,id);await query(env,"UPDATE api_requests SET status='refunded',response_json=?,updated_at=? WHERE id=? AND status='reserved'",JSON.stringify({error:'route_analysis_unavailable',failure}),now(),id).run();console.error('visual_route_failed',failure);throw Object.assign(new Error('route_analysis_unavailable'),{status:503,route_failure:failure});}
+  }catch(e){const failure=routeFailure(e,id);await query(env,"UPDATE api_requests SET status='refunded',response_json=?,updated_at=? WHERE id=? AND status='reserved'",JSON.stringify({error:'route_analysis_unavailable',failure}),now(),id).run();console.error('visual_route_failed',failure);throw Object.assign(new Error('route_analysis_unavailable'),{status:503,route_failure:failure,credit_refunded:!billableStarted,credits_used:billableStarted?1:0});}
 }
 async function routes(request,env,context){
   const url=new URL(request.url), path=url.pathname;
@@ -378,7 +384,8 @@ export default {
       if(status===500)console.error('request_failed',context.request_id);
       const code=status===500?'internal_error':e.message;context.rate=e.rate??context.rate;
       const errorHeaders=status===429?{'Retry-After':String(e.retry_after??300)}:{};
-      if(canonicalURL.pathname.startsWith('/api/v1/')){if(status===401)errorHeaders['WWW-Authenticate']='Bearer realm="QRoadScan", error="invalid_token"';if(e.required_scope)errorHeaders['WWW-Authenticate']='Bearer error="insufficient_scope", scope="'+e.required_scope+'"';response=json({type:'about:blank',title:code.replaceAll('_',' '),status,code,error:code,detail:code,request_id:context.request_id,...(e.route_failure?{failure:e.route_failure}:{}),...(e.required_scope?{required_scope:e.required_scope}:{})},status,{...errorHeaders,'Content-Type':'application/problem+json'});}else response=json({error:code,...(e.route_failure?{failure:e.route_failure}:{})},status,errorHeaders);
+      const settlement=typeof e.credit_refunded==='boolean'?{credit_refunded:e.credit_refunded,credits_used:e.credits_used}:{};
+      if(canonicalURL.pathname.startsWith('/api/v1/')){if(status===401)errorHeaders['WWW-Authenticate']='Bearer realm="QRoadScan", error="invalid_token"';if(e.required_scope)errorHeaders['WWW-Authenticate']='Bearer error="insufficient_scope", scope="'+e.required_scope+'"';response=json({type:'about:blank',title:code.replaceAll('_',' '),status,code,error:code,detail:code,request_id:context.request_id,...(e.route_failure?{failure:e.route_failure}:{}),...(e.required_scope?{required_scope:e.required_scope}:{}),...settlement},status,{...errorHeaders,'Content-Type':'application/problem+json'});}else response=json({error:code,...(e.route_failure?{failure:e.route_failure}:{}),...settlement},status,errorHeaders);
     }
     const headers=new Headers(response.headers);headers.set('X-Request-ID',context.request_id);if(context.rate){headers.set('RateLimit-Limit',String(context.rate.limit));headers.set('RateLimit-Remaining',String(context.rate.remaining));headers.set('RateLimit-Reset',String(context.rate.reset));}
     headers.set('Strict-Transport-Security','max-age=31536000');
@@ -404,6 +411,7 @@ export default {
       query(env,'DELETE FROM public_home_previews WHERE expires_at<? AND lease_expires_at<?',now()-3600,now()),
       query(env,'DELETE FROM geocode_cache WHERE expires_at<?',now()),
     ]);
+    await cleanupExpiredReports(env);
     await cleanupGarage(env);
   },
 };

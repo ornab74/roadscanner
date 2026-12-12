@@ -137,7 +137,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiProblem'
         '503':
-          description: Scan provider unavailable; a reserved credit is refunded
+          description: Scan provider unavailable after billable work started; the reserved credit is consumed
           headers:
             X-Request-ID: *id001
             RateLimit-Limit: *id002
@@ -725,7 +725,7 @@ paths:
     post:
       summary: Generate GPT Image 2 illustration, gated by input/output PHF, costing one scan credit
       description: At most 2 attempts/account/day and 10 attempts globally/day. Requests are idempotent.
-        Failures refund the reserved credit. Images expire after 90 days. Browser equivalent requires
+        Pre-generation PHF failures refund the reservation; failures after generation starts consume it. Images expire after 90 days. Browser equivalent requires
         recent verification and CSRF; API keys authenticate directly.
       security:
       - ApiKey: []
@@ -771,7 +771,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiProblem'
         '422':
-          description: PHF blocked request or output; credit refunded
+          description: PHF blocked request or output; only a pre-generation rejection refunds the credit
           headers:
             X-Request-ID: *id001
             RateLimit-Limit: *id002
@@ -782,7 +782,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiProblem'
         '503':
-          description: Filtering or generation unavailable; credit refunded
+          description: Filtering or generation unavailable; credit settlement is returned in the problem response
           headers:
             X-Request-ID: *id001
             RateLimit-Limit: *id002
@@ -1392,7 +1392,7 @@ paths:
       security: *id005
       responses:
         '200':
-          description: operation_id, kind, status (reserved/completed/refunded), credit state, optional
+          description: operation_id, kind, status (reserved/completed/refunded/failed), credit state, optional
             resource URL and polling delay. No model percentage or flight authority.
           content:
             application/json:
@@ -1848,7 +1848,7 @@ paths:
               $ref: '#/components/schemas/EndpointRouteRequest'
       responses:
         '200':
-          description: A mapped proposal with GeoJSON, instructions and modeled caution, or needs_context with empty geometry and null route score. Failed free attempts still count; paid-credit refunds retain existing rules.
+          description: A mapped proposal with GeoJSON, instructions and modeled caution, or needs_context with empty geometry and null route score. Provider-consuming failures use one paid credit or free attempt.
           headers:
             X-Request-ID: *id001
           content:
@@ -2435,6 +2435,13 @@ components:
           format: uuid
         required_scope:
           type: string
+        credit_refunded:
+          type: boolean
+        credits_used:
+          type: integer
+          enum:
+          - 0
+          - 1
     KeyInfo:
       type: object
       required:
@@ -2555,6 +2562,7 @@ components:
       - created_at
       - updated_at
       - credits_reserved_or_used
+      - credit_refunded
       - resource
       - poll_after_seconds
       - request_id
@@ -2566,6 +2574,7 @@ components:
           - reserved
           - completed
           - refunded
+          - failed
         kind:
           type: string
           enum:
@@ -2579,6 +2588,8 @@ components:
           enum:
           - 0
           - 1
+        credit_refunded:
+          type: boolean
         resource:
           oneOf:
           - type: 'null'
