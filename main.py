@@ -3,6 +3,7 @@ import logging
 import httpx
 import sqlite3
 import importlib
+from contextlib import contextmanager
 from typing import Any, Tuple, Callable, Dict, List, Union, Optional, Mapping, Iterator, cast
 from collections import deque
 
@@ -135,6 +136,12 @@ from qrs_billing import (
     verify_stripe_signature,
 )
 from qrs_internal_auth import sign_request, verify_response
+from qrs_registration import (
+    REGISTRATION_HASH_SLOT_LIMIT,
+    consume_registration_admission,
+    release_registration_admission,
+    reserve_registration_admission,
+)
 from qrs_reverse_geocode import (
     ReverseGeocodeAdmissionPolicy,
     acquire_reverse_geocode_provider,
@@ -845,6 +852,13 @@ API_RATE_LIMIT_WINDOW_SECONDS = 60
 API_RESERVATION_TIMEOUT_SECONDS = max(
     300, min(86400, int(os.getenv("QRS_API_RESERVATION_TIMEOUT_SECONDS", "900")))
 )
+REGISTRATION_FAILURE_MESSAGE = "Registration could not be completed. Please try again."
+# The SQLite admission row is the cross-process semaphore. This local guard
+# and filesystem lock enforce the same one-hash budget for threads and workers.
+_REGISTRATION_HASH_SEMAPHORE = threading.BoundedSemaphore(
+    REGISTRATION_HASH_SLOT_LIMIT
+)
+_REGISTRATION_HASH_LOCK_PATH = DATA_DIR / ".registration-hash.lock"
 STRIPE_API_VERSION = "2026-02-25.clover"
 STRIPE_CREDIT_PACK_SIZE = max(1, int(os.getenv("QRS_CREDIT_PACK_SIZE", "100")))
 STRIPE_PRO_MONTHLY_CREDITS = max(1, int(os.getenv("QRS_PRO_MONTHLY_CREDITS", "1000")))
@@ -3792,6 +3806,38 @@ def create_tables():
         cursor.execute("""
             CREATE INDEX IF NOT EXISTS idx_login_rate_limits_updated_at
             ON login_rate_limits(updated_at)
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS registration_rate_limits (
+                bucket TEXT PRIMARY KEY,
+                request_count INTEGER NOT NULL DEFAULT 0,
+                window_started INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            )
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_registration_rate_limits_updated_at
+            ON registration_rate_limits(updated_at)
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS registration_admissions (
+                token TEXT PRIMARY KEY,
+                ip_bucket TEXT NOT NULL,
+                username TEXT NOT NULL,
+                invite_id INTEGER,
+                expires_at INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                FOREIGN KEY (invite_id) REFERENCES invite_codes(id)
+            )
+        """)
+        cursor.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_registration_admissions_invite
+            ON registration_admissions(invite_id)
+            WHERE invite_id IS NOT NULL
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_registration_admissions_expires_at
+            ON registration_admissions(expires_at)
         """)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS webauthn_credentials (
@@ -8522,6 +8568,23 @@ def generate_invite_code(length=24, use_checksum=True):
 
     return invite_code
 
+
+@contextmanager
+def _registration_hash_slot():
+    """Serialize registration hashes across threads and Gunicorn workers."""
+    with _REGISTRATION_HASH_SEMAPHORE:
+        if fcntl is None:
+            # SQLite admission remains cross-process on platforms without flock.
+            yield
+            return
+        with open(_REGISTRATION_HASH_LOCK_PATH, "a+b") as lock_file:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
 def register_user(username, password, invite_code=None):
     username = sanitize_input(username)
     password = sanitize_password(password)
@@ -8549,85 +8612,102 @@ def register_user(username, password, invite_code=None):
             logger.warning("User '%s' provided an invalid invite code format.", username)
             return False, "Invalid invite code format."
 
-    hashed_password = ph.hash(password)
-    preferred_model_encrypted = encrypt_data('openai')
-    preferred_language_encrypted = encrypt_data('en')
+    try:
+        admission, denial_reason, retry_after = reserve_registration_admission(
+            DB_FILE,
+            _require_secret_bytes(SECRET_KEY),
+            str(request.remote_addr or "unknown").strip(),
+            username,
+            invite_code,
+            registration_enabled,
+        )
+    except sqlite3.Error:
+        logger.exception("Registration admission failed for user '%s'.", username)
+        return False, REGISTRATION_FAILURE_MESSAGE
 
-    with sqlite3.connect(DB_FILE) as db:
-        cursor = db.cursor()
-        try:
-            db.execute("BEGIN")
+    if admission is None:
+        logger.warning(
+            "Registration admission denied for user '%s' (%s, retry_after=%s).",
+            username,
+            denial_reason,
+            retry_after,
+        )
+        return False, REGISTRATION_FAILURE_MESSAGE
 
-            cursor.execute("SELECT 1 FROM users WHERE username = ?",
-                           (username, ))
-            if cursor.fetchone():
-                logger.warning(
-                    f"Registration failed: Username '{username}' is already taken."
-                )
-                db.rollback()
-                return False, "Error Try Again"
+    try:
+        with _registration_hash_slot():
+            hashed_password = ph.hash(password)
+        preferred_model_encrypted = encrypt_data('openai')
+        preferred_language_encrypted = encrypt_data('en')
 
-            if not registration_enabled:
-                cursor.execute(
-                    "SELECT id, is_used FROM invite_codes WHERE code = ?",
-                    (invite_code, ))
-                row = cursor.fetchone()
-                if not row:
-                    logger.warning("User '%s' provided an invalid invite code.", username)
-                    db.rollback()
-                    return False, "Invalid invite code."
-                if row[1]:
+        with sqlite3.connect(DB_FILE) as db:
+            cursor = db.cursor()
+            try:
+                db.execute("BEGIN IMMEDIATE")
+
+                cursor.execute("SELECT 1 FROM users WHERE username = ?",
+                               (username, ))
+                if cursor.fetchone():
                     logger.warning(
-                        f"User '{username}' attempted to reuse invite code ID {row[0]}."
+                        "Registration eligibility changed for user '%s'.", username
                     )
                     db.rollback()
-                    return False, "Invite code has already been used."
+                    return False, REGISTRATION_FAILURE_MESSAGE
+
+                if not consume_registration_admission(db, admission, username):
+                    logger.warning(
+                        "Registration admission expired for user '%s'.", username
+                    )
+                    db.rollback()
+                    return False, REGISTRATION_FAILURE_MESSAGE
+
+                is_admin = 0
+
                 cursor.execute(
-                    "UPDATE invite_codes SET is_used = 1 WHERE id = ?",
-                    (row[0], ))
-                logger.debug(
-                    f"Invite code ID {row[0]} used by user '{username}'.")
-
-            is_admin = 0
-
-            cursor.execute(
-                "INSERT INTO users (username, password, is_admin, preferred_model, preferred_language) VALUES (?, ?, ?, ?, ?)",
-                (username, hashed_password, is_admin,
-                 preferred_model_encrypted, preferred_language_encrypted))
-            user_id = cursor.lastrowid
-            preferred_language_setting = (
-                encrypt_data(
-                    "en",
-                    ctx={"domain": "user_settings", "field": f"{user_id}:preferred_language"},
+                    "INSERT INTO users (username, password, is_admin, preferred_model, preferred_language) VALUES (?, ?, ?, ?, ?)",
+                    (username, hashed_password, is_admin,
+                     preferred_model_encrypted, preferred_language_encrypted))
+                user_id = cursor.lastrowid
+                preferred_language_setting = (
+                    encrypt_data(
+                        "en",
+                        ctx={"domain": "user_settings", "field": f"{user_id}:preferred_language"},
+                    )
+                    or preferred_language_encrypted
+                    or "en"
                 )
-                or preferred_language_encrypted
-                or "en"
-            )
-            cursor.execute(
-                """
-                INSERT OR REPLACE INTO user_settings (user_id, setting_key, setting_value, updated_at)
-                VALUES (?, 'preferred_language', ?, ?)
-                """,
-                (user_id, preferred_language_setting, datetime.now(timezone.utc).isoformat()),
-            )
-            logger.debug(
-                f"User '{username}' registered successfully with user_id {user_id}."
-            )
+                cursor.execute(
+                    """
+                    INSERT OR REPLACE INTO user_settings (user_id, setting_key, setting_value, updated_at)
+                    VALUES (?, 'preferred_language', ?, ?)
+                    """,
+                    (user_id, preferred_language_setting, datetime.now(timezone.utc).isoformat()),
+                )
+                logger.debug(
+                    f"User '{username}' registered successfully with user_id {user_id}."
+                )
 
-            db.commit()
+                db.commit()
 
-        except sqlite3.IntegrityError as e:
-            db.rollback()
-            logger.error(
-                f"Database integrity error during registration for user '{username}': {e}",
-                exc_info=True)
-            return False, "Registration failed due to a database error."
-        except Exception as e:
-            db.rollback()
-            logger.error(
-                f"Unexpected error during registration for user '{username}': {e}",
-                exc_info=True)
-            return False, "An unexpected error occurred during registration."
+            except sqlite3.IntegrityError as e:
+                db.rollback()
+                logger.error(
+                    f"Database integrity error during registration for user '{username}': {e}",
+                    exc_info=True)
+                return False, REGISTRATION_FAILURE_MESSAGE
+            except Exception as e:
+                db.rollback()
+                logger.error(
+                    f"Unexpected error during registration for user '{username}': {e}",
+                    exc_info=True)
+                return False, REGISTRATION_FAILURE_MESSAGE
+    finally:
+        try:
+            release_registration_admission(DB_FILE, admission)
+        except sqlite3.Error:
+            logger.exception(
+                "Unable to release registration admission for user '%s'.", username
+            )
 
     _establish_authenticated_session(username, False, "password")
     logger.debug(
