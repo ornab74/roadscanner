@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "roadscanner-pq-booklets",
+  "main": "pq-worker.mjs",
+  "compatibility_date": "2026-11-10",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [],
+  "durable_objects": {"bindings":[{"name":"CLAIMS","class_name":"Claims"}]},
+  "migrations":[{"tag":"v1","new_sqlite_classes":["Claims"]}],
+  "limits": { "cpu_ms": 30000 }
+}
