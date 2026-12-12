@@ -8,6 +8,7 @@ import {readJSON,encryptReport,unhex,strictJSON} from './security.mjs';
 import {boundedBody} from './internal-auth.mjs';
 import {constrainImage} from './image-constraints.mjs';
 import {currentWeather,weatherLocation} from './weather.mjs';
+import {beginBillableWork} from './billable-work.mjs';
 const now=()=>Math.floor(Date.now()/1000),q=(e,s,...a)=>e.DB.prepare(s).bind(...a),fail=(m,s=400)=>{throw Object.assign(new Error(m),{status:s});},json=(v,s=200,h={})=>Response.json(v,{status:s,headers:{'Cache-Control':'no-store',...h}});
 const objectKey=(owner,vehicle,image)=>`garage/${owner}/${vehicle}/${image}.bin`;
 export async function sealImage(secret,owner,vehicle,id,bytes,decrypt=false){
@@ -32,10 +33,11 @@ async function imageGeneration(env,p,v,request,helpers,fetcher){
  await ensureReportCapacity(env);
  if(!env.OPENAI_API_KEY)fail('image_provider_not_configured',503);
  await helpers.limit(env,'garage-image:'+p.user_id,2,86400);await helpers.limit(env,'garage-image-global',env.SITE_SETTINGS?.images_global_day??10,86400);
- const id=crypto.randomUUID();try{await q(env,"INSERT INTO api_requests(id,api_key_id,user_id,idempotency_key,status,lease_expires_at,created_at,updated_at,operation_kind) VALUES (?,?,?,?,'reserved',?,?,?,'image')",id,keyID,p.user_id,idem,now()+900,now(),now()).run();}catch(e){if(String(e).includes('api_key_no_longer_valid'))fail('invalid_api_key',401);if(String(e).includes('billing_account_restricted'))fail('billing_account_restricted',403);if(String(e).includes('reservation_not_allowed'))fail('insufficient_api_credits',402);fail('image_processing',409);}
- let uploaded=false;
+ const id=crypto.randomUUID();try{await q(env,"INSERT INTO api_requests(id,api_key_id,user_id,idempotency_key,status,lease_expires_at,created_at,updated_at,operation_kind,billable_started_at) VALUES (?,?,?,?,'reserved',?,?,?,'image',NULL)",id,keyID,p.user_id,idem,now()+900,now(),now()).run();}catch(e){if(String(e).includes('api_key_no_longer_valid'))fail('invalid_api_key',401);if(String(e).includes('billing_account_restricted'))fail('billing_account_restricted',403);if(String(e).includes('reservation_not_allowed'))fail('insufficient_api_credits',402);fail('image_processing',409);}
+ let uploaded=false,billableStarted=false;
  try{
   const prompt=vehiclePrompt(v);await phfGate(env.OPENAI_API_KEY,prompt,fetcher);
+  await beginBillableWork(env,id,now());billableStarted=true;
   const model=env.GARAGE_IMAGE_MODEL??'gpt-image-2',r=await fetcher('https://api.openai.com/v1/images/generations',{method:'POST',redirect:'manual',headers:{Authorization:'Bearer '+env.OPENAI_API_KEY,'Content-Type':'application/json'},body:JSON.stringify({model,prompt,n:1,size:'1024x1024',quality:'low',output_format:'png'}),signal:AbortSignal.timeout(180000)});if(!r.ok)fail('image_generation_failed',503);
   const body=strictJSON(new TextDecoder().decode(await boundedBody(r.body,12000000))),b64=body.data?.[0]?.b64_json;if(typeof b64!=='string'||b64.length>10000000||!/^[A-Za-z0-9+/]+={0,2}$/.test(b64))fail('invalid_generated_image',503);const bytes=Uint8Array.from(atob(b64),x=>x.charCodeAt(0));constrainImage(bytes,{format:'png',maxSide:2048,maxPixels:4194304});
   await phfGate(env.OPENAI_API_KEY,[{type:'image_url',image_url:{url:'data:image/png;base64,'+b64}}],fetcher);
@@ -45,7 +47,7 @@ async function imageGeneration(env,p,v,request,helpers,fetcher){
   const settled=await q(env,"UPDATE api_requests SET status='completed',response_json=?,updated_at=? WHERE id=? AND status='reserved'",JSON.stringify(data),now(),id).run();if(settled.meta.changes!==1)throw Error('reservation_expired');
   if(v.image_url){try{const old=await q(env,'SELECT id FROM garage_images WHERE vehicle_id=? AND id!=?',v.id,id).all();for(const image of old.results)await q(env,'UPDATE garage_images SET expires_at=? WHERE id=?',now(),image.id).run();}catch{}}
   return json(data,201);
- }catch(e){if(uploaded){await q(env,'UPDATE garage_images SET expires_at=? WHERE id=?',now(),id).run();await q(env,'UPDATE garage_vehicles SET image_id=NULL WHERE id=? AND image_id=?',v.id,id).run();}await q(env,"UPDATE api_requests SET status='refunded',updated_at=? WHERE id=? AND status='reserved'",now(),id).run();fail(['phf_blocked','phf_unavailable'].includes(e.message)?e.message:'image_generation_failed',e.status??503);}
+ }catch(e){if(uploaded){await q(env,'UPDATE garage_images SET expires_at=? WHERE id=?',now(),id).run();await q(env,'UPDATE garage_vehicles SET image_id=NULL WHERE id=? AND image_id=?',v.id,id).run();}await q(env,"UPDATE api_requests SET status='refunded',updated_at=? WHERE id=? AND status='reserved'",now(),id).run();throw Object.assign(new Error(['phf_blocked','phf_unavailable'].includes(e.message)?e.message:'image_generation_failed'),{status:e.status??503,credit_refunded:!billableStarted,credits_used:billableStarted?1:0});}
 }
 export async function garageRoutes(request,env,helpers,fetcher=fetch){
  const url=new URL(request.url),api=url.pathname.startsWith('/api/v1/garage'),path=api?url.pathname.replace('/api/v1/','/api/'):url.pathname;if(!path.startsWith('/api/garage'))return null;

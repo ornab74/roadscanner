@@ -250,7 +250,7 @@ Registration is open. Create an account at [Register](/register), accept the Ter
 | Account, capabilities and key reads | No scan allowance | Ordinary request rate limits | See response headers |
 | Vehicle image generation | Not included in free scans | Requires an existing paid balance and PHF approval | Existing image-specific limits |
 
-These are **attempt allowances**. An admitted free request still counts if the model fails, needs more context, or the request's reservation expires: upstream work can cost money even when no route is saved. Replaying a completed request with the same key and idempotency key does not create a new attempt. A new idempotency key represents new work. Paid credits retain their existing debit/refund rules.
+These are **attempt allowances**. An admitted free request still counts if the model fails, needs more context, or the request's reservation expires: upstream work can cost money even when no route is saved. Replaying a completed request with the same key and idempotency key does not create a new attempt. A new idempotency key represents new work. Paid reservations are refundable only before billable provider work starts.
 
 The browser allowance cannot be moved into an API key. Creating another key does not refill the API trial. Four-objective comparisons can consume four attempts. A balance can change between checking it and submitting: the database makes the final reservation atomically, including concurrent requests. Shared limits may stop free access before an individual allowance is exhausted. Existing paid credits may fund work after a trial limit is reached; payments and automatic overages remain disabled.
 
@@ -345,7 +345,7 @@ An aircraft briefing combines independently timestamped external sources with us
 
 Account resources are private to their owner. A garage profile, private illustration, saved report, or active vehicle selection cannot be read merely by guessing its identifier. API keys inherit the owning account’s resource boundary, and the server enforces permissions on every relevant endpoint. An administrator’s browser role does not turn an ordinary API key into an administrator credential.
 
-Credit reservations occur before a metered provider operation. A successful scene scan, completed road proposal, or delivered garage illustration uses one credit. Provider failures and blocked illustration checks refund the reservation. A route response with `needs_context` also refunds it. A network timeout on your client is different from an explicit failure: the server may still be processing. Keep the same idempotency key when checking the same logical operation so you do not unintentionally create another charge.
+Credit reservations occur before a metered provider operation. A successful scene scan, completed road proposal, or delivered garage illustration uses one credit. Once model or image generation starts, a provider failure, invalid output, `needs_context` route, alignment failure, or stale vehicle update also consumes that reservation. Validation and pre-generation PHF failures still refund it. A network timeout on your client is different from an explicit failure: the server may still be processing. Keep the same idempotency key when checking the same logical operation so you do not unintentionally create another charge.
 
 The browser uses Secure, HttpOnly, host-only session cookies. State-changing browser requests require a signed CSRF token and the correct origin. API requests under `/api/v1/` use an explicit Bearer key and do not fall back to a browser session. Do not copy the browser’s session cookie into a server integration, and do not put a server API key in a public JavaScript bundle or a query string.
 
@@ -371,7 +371,7 @@ Appearance changes clear an obsolete illustration so the garage does not display
 
 The garage’s Generate image action uses the configured GPT Image 2 model. It is explicit: saving a vehicle, selecting a theme, viewing a card, or opening the map does not generate an illustration. A successful delivered image costs one existing scan credit. Generation attempts have daily account and global limits, including failed attempts; this bounds provider spending and discourages repeated filter probes.
 
-PHF means Probabilistic Harm Filtering in this project. The Cloudflare image workflow uses bounded local instruction checks plus structured provider moderation. The description must pass before generation, and the generated image must pass before delivery. A missing, malformed, flagged, or unavailable filter result is not treated as approval. The reserved scan credit is refunded when filtering or image generation fails.
+PHF means Probabilistic Harm Filtering in this project. The Cloudflare image workflow uses bounded local instruction checks plus structured provider moderation. The description must pass before generation, and the generated image must pass before delivery. A missing, malformed, flagged, or unavailable filter result is not treated as approval. A rejection before generation refunds the reservation; generation and post-generation failures consume it.
 
 The generation prompt asks for the entire vehicle, realistic model proportions, and empty space around outer extremities. The garage card fits the full image inside its display box rather than allowing the image’s intrinsic dimensions to stretch and crop it. Select the illustration to open a larger view. The card is a display of artwork, not a measurement of vehicle dimensions.
 
@@ -431,13 +431,13 @@ The road workspace combines a labeled overview with automatic endpoint street an
 
 Imported map geometry supplies the road coordinates used for a solid ribbon when a supported connection is found. The model reviews the candidate and annotates its sections. The alignment process is conditioned on the visual corridor; it is not an independent legal routing engine. A road shape in a map can still be closed, private, incorrectly connected, grade-separated, or subject to a restriction not represented in the imported data.
 
-The initial model corridor is a suggestion, not a user requirement. The final review evaluates the connected mapped candidate itself and can describe a reasonable alternative street sequence. A road mentioned by the first model does not become mandatory merely because it appeared in that summary. Explicit preferences you supply, such as via or avoid a named road, still constrain the review. If a route cannot be completed, the status beside the planning controls shows the specific summary as well as the returned-credit notice.
+The initial model corridor is a suggestion, not a user requirement. The final review evaluates the connected mapped candidate itself and can describe a reasonable alternative street sequence. A road mentioned by the first model does not become mandatory merely because it appeared in that summary. Explicit preferences you supply, such as via or avoid a named road, still constrain the review. If a route cannot be completed, the status beside the planning controls shows the specific summary and credit settlement.
 
 Read each proposed maneuver and its evidence. “Turn left” in a proposal is not proof that the turn is currently permitted. Follow actual signs, signals, closures, road markings, and applicable rules. The application does not certify lane selection, right of way, speed choice, or access to a private driveway. Use the proposal as reviewable context, not an authority that overrides the road.
 
-When the system returns `needs_context`, it should identify missing evidence or an unsupported connection. The reserved credit is returned, and no completed route report is saved for that failed proposal. Improve the endpoint placement, use a shorter corridor, or provide a readable site plan or directory. Do not fabricate a connection through a building or across a barrier to force a colored ribbon.
+When the system returns `needs_context`, it should identify missing evidence or an unsupported connection. The admitted attempt is consumed because provider work has run, and no completed route report is saved for that failed proposal. Improve the endpoint placement, use a shorter corridor, or provide a readable site plan or directory. Do not fabricate a connection through a building or across a barrier to force a colored ribbon.
 
-Road alignment failures include `alignment_failure.code` and an `operation_id` reference. The message distinguishes a service/tile outage, timeout, endpoint offset beyond 150 m, unsupported distance/area, a graph with no directed connection, corridor-name mismatch, excessive detour, a 60-section limit, and resource limits. A service or tile download failure receives at most one automatic retry; a rejected graph or corridor is not retried by relaxing its validation. No additional model call or scan credit is used for that download retry. Fixed diagnostic codes are retained with the refunded operation and logged without addresses, coordinates, images or raw provider errors. Older failures did not retain their underlying alignment exception, so their generic message cannot establish the precise historical cause.
+Road alignment failures include `alignment_failure.code` and an `operation_id` reference. The message distinguishes a service/tile outage, timeout, endpoint offset beyond 150 m, unsupported distance/area, a graph with no directed connection, corridor-name mismatch, excessive detour, a 60-section limit, and resource limits. A service or tile download failure receives at most one automatic retry; a rejected graph or corridor is not retried by relaxing its validation. No additional model call or scan credit is used for that download retry. Fixed diagnostic codes are retained with the failed operation and logged without addresses, coordinates, images or raw provider errors. Older failures did not retain their underlying alignment exception, so their generic message cannot establish the precise historical cause.
 
 ### Road color and severity interpretation
 
@@ -647,10 +647,10 @@ All paths in this table are relative to the production origin. Unless noted othe
 | `POST /api/v1/scans` | `scans:write` | Metered scene report and operation ID. |
 | `POST /api/v1/route/geocode` | `routes:write` | Candidate places with precision/source labels. |
 | `POST /api/v1/route/atlas` | `routes:write` | Automatic imagery manifest and warnings, without a route-model analysis. |
-| `POST /api/v1/route/analyze` | `routes:write` | Metered visual proposal; paid-credit refund for a context-only result. |
+| `POST /api/v1/route/analyze` | `routes:write` | Metered visual proposal; admitted provider-consuming attempts use one credit. |
 | `GET /api/v1/reports` | `scans:read` | Paginated owned report metadata. |
 | `GET /api/v1/reports/{id}` | `scans:read` | An owned, unexpired encrypted-at-rest report. |
-| `GET /api/v1/operations/{id}` | `operations:read` | Reserved/completed/refunded state and resource link. |
+| `GET /api/v1/operations/{id}` | `operations:read` | Reserved/completed/refunded/failed state, credit settlement, and resource link. |
 | `GET /api/v1/garage/vehicles` | `garage:read` | Owned vehicles and active vehicle ID. |
 | `POST /api/v1/garage/vehicles` | `garage:write` | A new owned vehicle profile. |
 | `GET /api/v1/garage/vehicles/{id}` | `garage:read` | Current profile and version. |
@@ -860,7 +860,7 @@ curl --fail-with-body --silent --show-error \
 
 The response includes the modeled classification, observations, provider provenance, report identifier, and operation identifier for a newly completed operation. Preserve the observations and limitations beside the result in your own interface. A `High` classification should not be relabeled as a measured chance of a crash, and a `Low` classification should not be presented as clearance to drive.
 
-Local Llama container inference is disabled in this deployment to prevent container compute charges. New scene scans default to OpenAI; explicit `llama_local` requests return unavailable before charging. Other deployments must explicitly enable local inference before advertising it. Provider availability and latency vary. A returned failure with refund is different from a client timing out while the server is still working. Use operation status when you have an operation ID, or retry the same logical request with the same idempotency key rather than creating duplicate paid work.
+Local Llama container inference is disabled in this deployment to prevent container compute charges. New scene scans default to OpenAI; explicit `llama_local` requests return unavailable before charging. Other deployments must explicitly enable local inference before advertising it. Provider availability and latency vary. A pre-inference rejection can refund, while a failure after inference starts consumes the reservation. A client timeout can still leave work running. Use operation status when you have an operation ID, or retry the same logical request with the same idempotency key rather than creating duplicate paid work.
 
 ## Visual road-route API
 
@@ -932,7 +932,7 @@ curl --fail-with-body --silent --show-error \
   --data-binary @route-with-real-capture.json
 ```
 
-A completed proposal includes sections, imported/modeled provenance, geometry alignment metadata, image-manifest metadata, weather samples, limitations, and a stored report identifier. A `needs_context` response can be HTTP 200 while indicating that no supported proposal was completed and any paid credit was refunded; a free attempt still counts. Inspect the semantic `status`; HTTP success alone does not establish a usable route.
+A completed proposal includes sections, imported/modeled provenance, geometry alignment metadata, image-manifest metadata, weather samples, limitations, and a stored report identifier. A `needs_context` response can be HTTP 200 while indicating that no supported proposal was completed; because provider work ran, the admitted paid credit or free attempt remains consumed. Inspect the semantic `status`; HTTP success alone does not establish a usable route.
 
 Road analysis currently accepts driving and walking contexts. Aircraft and train profiles are rejected by this road handler. Do not describe an aircraft as a car to force a road ribbon into an aviation UI. For long or unsupported corridors, refine the region or provide better evidence; do not invent a continuous line and label it a verified road trace.
 
@@ -1006,7 +1006,7 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: Bearer $QRS_API_KEY"
 ```
 
-`reserved` means the operation has reserved a credit and has not reached a settled terminal state. It does not mean the model is at a specific percentage. Respect `poll_after_seconds` rather than polling continuously. `completed` means settlement finished; the response can include a result resource link. `refunded` means the operation ended without consuming a paid credit, which can result from a provider failure or an unsupported route requiring more context. Free attempts remain counted even when the operation has this status.
+`reserved` means the operation has reserved a credit and has not reached a settled terminal state. It does not mean the model is at a specific percentage. Respect `poll_after_seconds` rather than polling continuously. `completed` means settlement finished; the response can include a result resource link. `refunded` means the operation stopped before billable work and did not consume the paid reservation. `failed` means no result resource was produced after billable work started, so the admitted paid credit or free attempt remains consumed.
 
 A status resource does not reveal another user’s operation. The server checks the owning account. A result link also does not bypass the scope required to retrieve the actual report or PNG. A key with operation-status permission alone does not automatically gain all report or image contents.
 
@@ -1738,7 +1738,7 @@ Versioned errors use a problem-style JSON response while retaining the establish
 | `415` | Body does not use the required JSON content type. | Send `application/json` for JSON endpoints. |
 | `422` | A PHF check rejected the image request or output. | Revise the descriptive content; do not attempt to bypass the gate. |
 | `429` | A baseline or feature-specific quota is exhausted. | Respect `Retry-After` and the applicable reset window. |
-| `503` | A model or upstream service cannot fulfill the operation. | Preserve request identity and inspect operation/refund state before retrying. |
+| `503` | A model or upstream service cannot fulfill the operation. | Preserve request identity and inspect operation credit settlement before retrying. |
 
 Not every unavailable provider produces an HTTP error for an aircraft snapshot. The endpoint can return a successful evidence envelope with a specific provider marked unavailable. This is intentional: partial weather information may still be useful as long as the missing traffic or wind source remains visible. Your client must inspect semantic statuses as well as HTTP status.
 
@@ -1753,7 +1753,7 @@ Responses with a known API budget include `RateLimit-Limit`, `RateLimit-Remainin
 | Feature | Current account/key budget | Additional considerations |
 | --- | --- | --- |
 | API baseline | 120 requests/key/minute | Applies to discovery and ordinary API calls too. |
-| Scene scans | 20 attempts/key/minute; 20 new scans/account/minute | API keys and browser scans share the account limit. Stored idempotent replays do not consume the new-scan allowance; ordinary per-key request limits still apply. Free attempts count at admission; paid credits retain debit/refund rules. |
+| Scene scans | 20 attempts/key/minute; 20 new scans/account/minute | API keys and browser scans share the account limit. Stored idempotent replays do not consume the new-scan allowance; ordinary per-key request limits still apply. Free attempts count at admission; paid reservations refund only before billable work starts. |
 | Visual route analysis | 6 attempts/account/hour | A separate global route budget also applies. |
 | Atlas preview | 6 requests/account/hour | No route-model credit, but mapping-provider limits still apply. |
 | Route search | 15 requests/account/minute | Upstream geocoder pacing and availability also apply. |
@@ -1821,7 +1821,7 @@ A valid key can lack a required scope. Inspect the problem response’s `require
 
 ### Why did a successful HTTP response return no route?
 
-The semantic route status can be `needs_context`. The request was processed, but the evidence did not support a completed proposal. The credit is returned. Read the targeted requests for better endpoints or imagery. HTTP 200 is not a claim of route feasibility.
+The semantic route status can be `needs_context`. The request was processed, but the evidence did not support a completed proposal. The admitted attempt remains consumed because provider work ran. Read the targeted requests for better endpoints or imagery. HTTP 200 is not a claim of route feasibility.
 
 ### Why is aircraft traffic unavailable while weather works?
 
