@@ -99,8 +99,27 @@ test('admin grants are atomic and idempotent, require reason, and audit alongsid
  const f=await fixture();try{const c=await client(f);await f.DB.prepare("INSERT INTO user_roles VALUES ('owner','admin',1)").run();await c.elevate();const payload={action:'grant_credits',user_id:'other',amount:5,reason:'Test support correction',reference:'support-reference-12345'};
  assert.equal((await c.request('/api/admin/actions','POST',{...payload,amount:101})).status,400);assert.equal((await c.request('/api/admin/actions','POST',payload)).status,200);assert.equal((await c.request('/api/admin/actions','POST',payload)).status,200);assert.equal((await f.DB.prepare("SELECT credits FROM accounts WHERE user_id='other'").first()).credits,7);assert.equal((await f.DB.prepare("SELECT COUNT(*) AS n FROM security_audit WHERE action='admin.grant_credits'").first()).n,1);
  assert.equal((await c.request('/api/admin/actions','POST',{...payload,amount:6})).status,409);
- const other=await client(f,'other@example.test');assert.equal((await c.request('/api/admin/actions','POST',{...payload,action:'revoke_sessions'})).status,200);assert.equal((await other.request('/api/session')).status,401);
+ const other=await client(f,'other@example.test');await f.DB.prepare("INSERT INTO api_keys(id,user_id,key_hash,created_at,name) VALUES (?,?,?,?,?)").bind('other-key','other','other-key-hash',1,'Other key').run();
+ assert.equal((await c.request('/api/admin/actions','POST',{...payload,action:'revoke_api_keys'})).status,200);assert.ok((await f.DB.prepare("SELECT revoked_at FROM api_keys WHERE id='other-key'").first()).revoked_at>0);
+ assert.equal((await c.request('/api/admin/actions','POST',{...payload,action:'revoke_sessions'})).status,200);assert.equal((await other.request('/api/session')).status,401);
+ assert.equal((await c.request('/api/admin/actions','POST',{...payload,action:'revoke_sessions',user_id:'owner'})).status,200);assert.equal((await c.request('/api/session')).status,401);
  }finally{f.close();}
+});
+test('admin support transactions reject role, elevation and source-session revocation before commit',async()=>{
+ for(const revocation of ['role','elevation','session'])for(const action of ['grant_credits','revoke_sessions','revoke_api_keys']){
+  const f=await fixture();try{
+   const admin=await client(f);await f.DB.prepare("INSERT INTO user_roles VALUES ('owner','admin',1)").run();await admin.elevate();await client(f,'other@example.test');
+   await f.DB.prepare("INSERT INTO api_keys(id,user_id,key_hash,created_at,name) VALUES (?,?,?,?,?)").bind('other-key','other','other-key-hash',1,'Other key').run();
+   const originalBatch=f.DB.batch.bind(f.DB);let intercepted=false;
+   f.DB.batch=async statements=>{if(!intercepted){intercepted=true;if(revocation==='role')await f.DB.prepare("DELETE FROM user_roles WHERE user_id='owner'").run();else if(revocation==='elevation')await f.DB.prepare("UPDATE sessions SET elevated_until=0 WHERE user_id='owner'").run();else await f.DB.prepare("DELETE FROM sessions WHERE user_id='owner'").run();}return originalBatch(statements);};
+   const reference=`support-${revocation}-${action}-123456789`,response=await admin.request('/api/admin/actions','POST',{action,user_id:'other',amount:5,reason:'Revocation boundary test',reference});
+   assert.equal(intercepted,true);assert.equal(response.status,403,revocation+' '+action);
+   assert.equal((await f.DB.prepare("SELECT credits FROM accounts WHERE user_id='other'").first()).credits,2);
+   assert.equal((await f.DB.prepare("SELECT COUNT(*) AS n FROM sessions WHERE user_id='other'").first()).n,1);
+   assert.equal((await f.DB.prepare("SELECT revoked_at FROM api_keys WHERE id='other-key'").first()).revoked_at,null);
+   assert.equal((await f.DB.prepare("SELECT COUNT(*) AS n FROM security_audit WHERE action=?").bind('admin.'+action).first()).n,0);
+  }finally{f.close();}
+ }
 });
 test('passkey challenges bind to the browser, expire, and cannot replay or enroll without reauthentication',async()=>{
  const f=await fixture();try{const c=await client(f),other=await client(f,'other@example.test');assert.equal((await c.request('/api/security/keys/options','POST',{name:'Test key'})).status,403);await c.elevate();let r=await c.request('/api/security/keys/options','POST',{name:'Test key'});assert.equal(r.status,200);const options=await r.json();assert.equal(options.options.authenticatorSelection.userVerification,'required');assert.equal(options.options.authenticatorSelection.residentKey,'required');assert.equal(options.options.rp.id,'example.test');await other.elevate();assert.equal((await other.request('/api/security/keys/verify','POST',{challenge_id:options.challenge_id,response:{}})).status,400);
