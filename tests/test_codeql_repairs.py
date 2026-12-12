@@ -73,15 +73,47 @@ class RepairTests(unittest.TestCase):
             with path.open("a") as used, self.assertRaises(ValueError):
                 write(used.fileno(), [])
 
-    def test_model_mode(self):
-        restrict = helpers("services/llama_scanner/fetch_model.py", "restrict_model",
-                           scanner_gid=os.getgid())["restrict_model"]
-        with tempfile.TemporaryDirectory() as folder:
-            model = Path(folder) / "sample.gguf"
-            model.write_bytes(b"sample")
-            restrict(model)
-            self.assertEqual(stat.S_IMODE(model.stat().st_mode), 0o440)
-            self.assertEqual(model.read_bytes(), b"sample")
+    def test_model_install_and_upgrade(self):
+        import hashlib
+        import hmac
+        from types import SimpleNamespace
+        from unittest.mock import Mock, call
+        from urllib.parse import urlsplit
+
+        content = b"sample model"
+        scanner = SimpleNamespace(pw_uid=10001, pw_gid=10001)
+        system = SimpleNamespace(**vars(os))
+        system.geteuid = Mock()
+        system.geteuid.side_effect = [0, scanner.pw_uid] * 3
+        # Keep the test process identity intact while exercising real file modes.
+        for name in ("chown", "setgroups", "setgid", "setuid"):
+            setattr(system, name, Mock())
+        http = Mock()
+        response = Mock(url="https://example.org/model", headers={})
+        response.iter_bytes.return_value = [content]
+        http.stream.return_value = contextlib.nullcontext(response)
+        funcs = helpers(
+            "services/llama_scanner/fetch_model.py", "model_exists", "prepare_model",
+            "install_model", "restrict_model", "fail", os=system, httpx=http,
+            pwd=SimpleNamespace(getpwnam=lambda _: scanner), hashlib=hashlib,
+            hmac=hmac, urlsplit=urlsplit, MODEL_URL=response.url, MAX_BYTES=1024,
+            EXPECTED_SHA256=hashlib.sha256(content).hexdigest(),
+        )
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+            model = Path(folder) / "models" / "sample.gguf"
+            for phase in ("new", "legacy", "repeat"):
+                if phase == "legacy":
+                    model = Path(folder) / "existing" / "sample.gguf"
+                    model.parent.mkdir()
+                    model.write_bytes(content)
+                funcs["install_model"](model)
+                self.assertEqual(stat.S_IMODE(model.parent.stat().st_mode), 0o700)
+                self.assertEqual(stat.S_IMODE(model.stat().st_mode), 0o400)
+                self.assertEqual(model.read_bytes(), content)
+                self.assertEqual(http.stream.call_count, 1)
+                system.chown.assert_called_with(model.parent, 10001, 10001, follow_symlinks=False)
+            self.assertIn(call(model, 10001, 10001, follow_symlinks=False), system.chown.call_args_list)
+            self.assertEqual(system.setuid.call_args_list, [call(10001)] * 3)
 
     def test_public_validation_errors(self):
         import asyncio

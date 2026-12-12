@@ -112,7 +112,10 @@ services:
     cap_drop:
       - ALL
     cap_add:
-      - CHOWN  # Give the scanner group read access to the verified model.
+      # Migrate the volume, then drop to appuser before any network access.
+      - CHOWN
+      - SETGID
+      - SETUID
     security_opt:
       - no-new-privileges:true
     pids_limit: 64

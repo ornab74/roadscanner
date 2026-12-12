@@ -16,8 +16,8 @@ Reviewed 12 December 2026 against GitHub main at `bfc3e00`. The 17 distinct aler
 | #15 | main.py 10533 | The route debug statement included coordinates and other request fields. Replace it with a fixed event. |
 | #16 | main.py 10533 | Same statement as #15. Destination and vehicle fields are omitted. |
 | #17 | main.py 10533 | Same statement. The user identifier is omitted too. The alert label alone does not prove a password was logged. |
-| #21 | services/llama_scanner/fetch_model.py 46 | Restrict the model directory to its owner and the scanner group with mode 0750. |
-| #22 | services/llama_scanner/fetch_model.py 86 | Use 0600 during download and 0440 for verified files, including existing valid models. The download job assigns the scanner group. The scanner retains a read-only mount. |
+| #21 | services/llama_scanner/fetch_model.py 46 | Follow-up #24 restricts the directory to appuser with mode 0700. |
+| #22 | services/llama_scanner/fetch_model.py 86 | Follow-up #23 uses 0600 during download and 0400 for verified files owned by appuser, including existing valid models. The scanner retains a read-only mount. |
 
 ## Medium severity
 
@@ -34,5 +34,5 @@ Reviewed 12 December 2026 against GitHub main at `bfc3e00`. The 17 distinct aler
 - 34 Python tests passed, including six new regression tests. The new tests load selected functions without initializing production keys or databases. The frontend build, asset integrity test, Python compilation, Bash syntax and Compose configuration checks passed. Compose used an empty environment file.
 - The frontend build reproduced the application assets. Two unrelated existing wording differences in generated docs were excluded.
 - Before release, exercise first boot with a matching installer and rebuilt Python image. The old console export flag no longer supplies keys. Verify credential persistence across restart. If console exports were previously enabled, review log access and plan key migration before rotating any keys protecting stored data.
-- Verify the model initializer on a fresh and existing volume with the scanner running as appuser. Only the initializer gains CHOWN. The local mode test used the test process group. A full container startup with the real model remains unverified.
+- Verify the model initializer on a fresh and existing volume with the scanner running as appuser. The initializer uses CHOWN, SETGID and SETUID for migration and drops privileges before network access. Tests use real file modes with simulated identity changes and model data. A full container startup with the real model remains unverified.
 - Publish the changes and review all 17 IDs after CodeQL runs. A completed analysis alone does not establish resolution. The Python app and scanner require their own release. A Worker-only deployment would not update them.
