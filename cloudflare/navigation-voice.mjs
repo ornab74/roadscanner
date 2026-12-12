@@ -78,16 +78,16 @@ export async function navigationVoiceRoutes(request,env,helpers,fetcher=fetch){
  const body=await readJSON(request,2048);
  // Validate syntax before touching a report. The preview is a fixed server script.
  if(!body||!['preview','summary','turn','arrival','approach'].includes(body.cue)||!Object.hasOwn(voiceStyles,body.preset??''))fail('invalid_voice_request');
+ await helpers.limit(env,'voice-minute:'+p.user_id,12,60);
+ await helpers.limit(env,'voice-hour:'+p.user_id,env.SITE_SETTINGS?.voice_user_hour??120,3600);
+ await helpers.limit(env,'voice-global-hour',600,3600);
+ await helpers.limit(env,'voice-global-day',2000,86400);
  let report=null;
  if(body.cue!=='preview'){
   if(!Number.isSafeInteger(body.report_id)||body.report_id<1)fail('invalid_voice_request');
   report=await helpers.loadRoute(p.user_id,body.report_id);
  }
  const text=voiceText(body,report).replace(/[\u0000-\u001f\u007f]/g,' ');
- await helpers.limit(env,'voice-minute:'+p.user_id,12,60);
- await helpers.limit(env,'voice-hour:'+p.user_id,env.SITE_SETTINGS?.voice_user_hour??120,3600);
- await helpers.limit(env,'voice-global-hour',600,3600);
- await helpers.limit(env,'voice-global-day',2000,86400);
  const turn=['turn','arrival','approach'].includes(body.cue);
  const instructions=voiceStyles[body.preset]+(turn?' This is a short proposed navigation cue. Speak promptly and distinctly. Never add fillers, hesitation sounds, commentary, new directions or dramatic pauses. Preserve numbers and road names exactly.':' Use relaxed conversational phrasing, gentle sentence pauses and a slightly reflective cadence. Natural breathing is welcome, but do not add words, factual claims or personal identity. Preserve the supplied meaning.');
  try{

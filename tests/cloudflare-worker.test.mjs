@@ -33,10 +33,10 @@ async function fixture(){
  const migrations=new URL('../cloudflare/migrations/',import.meta.url);
  const schema=readdirSync(migrations).filter(x=>x.endsWith('.sql')).sort().map(x=>readFileSync(new URL(x,migrations),'utf8')).join('\n');
  execFileSync(process.env.QRS_TEST_PYTHON||'python3',['-c','import sqlite3,sys; sqlite3.connect(sys.argv[1]).executescript(sys.stdin.read())',path],{input:schema});
- const DB=new Database(path),objects=new Map();let calls=0,fail=false;
+ const DB=new Database(path),objects=new Map();let calls=0,reportReads=0,fail=false;
  await DB.prepare('UPDATE report_storage_budget SET initialized=1 WHERE id=1').run();
  const env={DB,LOCAL_SCANNER_ENABLED:'true',QRS_PASSWORD_PEPPER:'s'.repeat(48),QRS_API_KEY_PEPPER:'p'.repeat(48),QRS_REPORT_KEY:'ab'.repeat(32),REGISTRATION_ENABLED:'true',
-  REPORTS:{async put(k,v){objects.set(k,v);},async get(k){return objects.has(k)?{text:async()=>objects.get(k)}:null;}},
+  REPORTS:{async put(k,v){objects.set(k,v);},async get(k){reportReads++;return objects.has(k)?{text:async()=>objects.get(k)}:null;}},
   SCANNER:{idFromName:x=>x,get(){return {async fetch(){calls++;if(fail)throw new Error('test scanner failure');return Response.json({label:'High',schema:'qrs-risk-v1',model:'test-model'});}};}},
  };
  for(const id of ['owner','other']){
@@ -55,7 +55,7 @@ async function fixture(){
   }
   return worker.fetch(new Request('https://example.test'+path,options),env);
  };
- return {env,DB,key,objects,request,calls:()=>calls,setFailure:value=>{fail=value;},close:()=>rmSync(directory,{recursive:true,force:true})};
+ return {env,DB,key,objects,request,calls:()=>calls,reportReads:()=>reportReads,setFailure:value=>{fail=value;},close:()=>rmSync(directory,{recursive:true,force:true})};
 }
 const scene={latitude:40.7,longitude:-74,vehicle_type:'car',destination:'Home',weather:'rain'};
 test('navigation audio requires a browser session and signed CSRF and exposes no provider secret',async()=>{
@@ -140,7 +140,7 @@ test('Worker origin checks, session authentication, and password changes',async(
   assert.equal((await f.request('/api/session',{headers:{Cookie:cookie}})).status,401);
  }finally{f.close();}
 });
-test('Worker scans charge once, replay stored ciphertext, and restrict report ownership',async()=>{
+test('Worker scans charge once, preserve report ownership, and meter stored report reads',async()=>{
  const f=await fixture();try{
   const options={method:'POST',headers:{Authorization:'Bearer '+f.key,'Content-Type':'application/json','Idempotency-Key':'test-request-00000001'},body:JSON.stringify(scene)};
   const response=await f.request('/api/v1/scans',options);assert.equal(response.status,200);const result=await response.json();
@@ -152,6 +152,17 @@ test('Worker scans charge once, replay stored ciphertext, and restrict report ow
   await f.DB.prepare('INSERT INTO api_keys(id,user_id,key_hash,created_at) VALUES (?,?,?,1)').bind('other-key','other',await hmac(f.env.QRS_API_KEY_PEPPER,otherKey)).run();
   assert.equal((await f.request('/api/reports/'+result.report_id,{headers:{Authorization:'Bearer '+otherKey}})).status,404);
   assert.equal((await f.request('/api/reports/'+result.report_id,{headers:{Authorization:'Bearer '+f.key}})).status,200);
+  const login=await f.request('/auth/login',{method:'POST',headers:{Origin:'https://example.test','Content-Type':'application/json'},body:JSON.stringify({email:'owner@example.test',password:'test-password-1234'})});
+  const browserHeaders={Cookie:login.headers.get('Set-Cookie').split(';')[0],'CF-Connecting-IP':'192.0.2.10'};
+  assert.equal((await f.request('/api/reports/'+result.report_id,{headers:browserHeaders})).status,200);
+  const window=Math.floor(Date.now()/60000),ip=await hmac(f.env.QRS_API_KEY_PEPPER,browserHeaders['CF-Connecting-IP']);
+  const budgets=[['report-read-account:owner:'+window,120],['report-read-ip:'+ip+':'+window,240],['report-read-global:'+window,6000]];
+  for(const [bucket,count] of budgets){
+   await f.DB.prepare("DELETE FROM rate_limits WHERE key LIKE 'report-read-%'").run();
+   await f.DB.prepare('INSERT INTO rate_limits VALUES (?,?,?)').bind(bucket,count,Math.floor(Date.now()/1000)+60).run();
+   const reads=f.reportReads(),blocked=await f.request('/api/reports/'+result.report_id,{headers:browserHeaders});
+   assert.equal(blocked.status,429);assert.equal(f.reportReads(),reads);
+  }
  }finally{f.close();}
 });
 test('Worker failures refund once and reject unavailable models before charging',async()=>{

@@ -61,7 +61,7 @@ export async function garageRoutes(request,env,helpers,fetcher=fetch){
  if(path==='/api/garage/active'&&method==='PUT'){
   const d=await readJSON(request,512);if(!d||Object.keys(d).join(',')!=='vehicle_id'||d.vehicle_id!==null&&typeof d.vehicle_id!=='string')fail('invalid_vehicle');if(d.vehicle_id)await vehicleFor(env,p.user_id,d.vehicle_id);await q(env,'INSERT INTO garage_preferences VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET active_vehicle_id=excluded.active_vehicle_id',p.user_id,d.vehicle_id).run();return json({active_vehicle_id:d.vehicle_id});
  }
- const match=/^\/api\/garage\/vehicles\/([a-f0-9-]{36})(?:\/(image|guidance|marker))?$/.exec(path);if(!match)fail('not_found',404);const v=await vehicleFor(env,p.user_id,match[1]);
+ const match=/^\/api\/garage\/vehicles\/([a-f0-9-]{36})(?:\/(image|guidance|marker))?$/.exec(path);if(!match)fail('not_found',404);if(match[2]==='image'&&method==='GET')await helpers.limitReportRead(request,env,p.user_id);const v=await vehicleFor(env,p.user_id,match[1]);
  if(!match[2]&&method==='GET')return json(v);
  if(!match[2]&&method==='PUT'){
   const body=await readJSON(request,4096);if(!body||Array.isArray(body)||typeof body!=='object')fail('invalid_vehicle');const version=body.version;delete body.version;const profile=validateVehicle(body);if(!Number.isInteger(version)||version!==v.version)fail('vehicle_changed',409);const appearance=vehicle=>JSON.stringify([...['make','model','year','color','theme','appearance_notes'].map(k=>vehicle[k]),vehicle.specs?.airframe,vehicle.specs?.configuration]);const changed=appearance(profile)!==appearance(v);
