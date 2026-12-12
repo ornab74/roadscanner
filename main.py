@@ -135,6 +135,16 @@ from qrs_billing import (
     verify_stripe_signature,
 )
 from qrs_internal_auth import sign_request, verify_response
+from qrs_reverse_geocode import (
+    ReverseGeocodeAdmissionPolicy,
+    acquire_reverse_geocode_provider,
+    get_cached_reverse_geocode,
+    initialize_reverse_geocode_storage,
+    put_cached_reverse_geocode,
+    record_reverse_geocode_provider_result,
+    release_reverse_geocode_provider,
+    reserve_reverse_geocode_request,
+)
 from qrs_validation import (
     ScanValidationError,
     ValidatedScan,
@@ -3769,6 +3779,7 @@ def create_tables():
         cursor.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_rate_limits_user_id ON rate_limits(user_id)"
         )
+        initialize_reverse_geocode_storage(db)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS login_rate_limits (
                 bucket TEXT PRIMARY KEY,
@@ -7920,8 +7931,33 @@ def reverse_geocode(lat: float, lon: float) -> str:
 
 REVGEOCODE_ONLINE_V1 = True
 
-_REVGEOCODE_CACHE: dict[tuple[int, int], tuple[float, dict]] = {}
-_REVGEOCODE_CACHE_TTL_S: int = int(os.getenv("REVGEOCODE_CACHE_TTL_S", "86400"))
+_REVGEOCODE_CACHE_TTL_S = max(
+    30, min(604800, int(os.getenv("REVGEOCODE_CACHE_TTL_S", "86400")))
+)
+_REVGEOCODE_CACHE_MAX_ENTRIES = max(
+    128, min(10000, int(os.getenv("REVGEOCODE_CACHE_MAX_ENTRIES", "4096")))
+)
+_REVGEOCODE_ADMISSION_POLICY = ReverseGeocodeAdmissionPolicy(
+    user_limit=max(1, min(60, int(os.getenv("REVGEOCODE_USER_RATE_LIMIT", "12")))),
+    ip_limit=max(1, min(180, int(os.getenv("REVGEOCODE_IP_RATE_LIMIT", "30")))),
+    global_limit=max(1, min(600, int(os.getenv("REVGEOCODE_GLOBAL_RATE_LIMIT", "120")))),
+    window_seconds=max(
+        10, min(3600, int(os.getenv("REVGEOCODE_RATE_WINDOW_SECONDS", "60")))
+    ),
+)
+_REVGEOCODE_PROVIDER_CONCURRENCY = max(
+    1, min(8, int(os.getenv("REVGEOCODE_PROVIDER_CONCURRENCY", "2")))
+)
+_REVGEOCODE_PROVIDER_TIMEOUT_S = max(
+    1.0, min(5.0, float(os.getenv("REVGEOCODE_PROVIDER_TIMEOUT_S", "4")))
+)
+_REVGEOCODE_PROVIDER_FAILURE_THRESHOLD = max(
+    1, min(10, int(os.getenv("REVGEOCODE_PROVIDER_FAILURE_THRESHOLD", "3")))
+)
+_REVGEOCODE_PROVIDER_CIRCUIT_S = max(
+    10, min(300, int(os.getenv("REVGEOCODE_PROVIDER_CIRCUIT_S", "30")))
+)
+_REVGEOCODE_PROVIDER_RESPONSE_MAX_BYTES = 128 * 1024
 _NOMINATIM_URL: str = os.getenv("NOMINATIM_URL", "https://nominatim.openstreetmap.org/reverse")
 _NOMINATIM_UA: str = os.getenv("NOMINATIM_USER_AGENT", "roadscanner/1.0")
 
@@ -7929,7 +7965,11 @@ def _revgeo_cache_key(lat: float, lon: float) -> tuple[int, int]:
 
     return (int(round(lat * 1e5)), int(round(lon * 1e5)))
 
-async def reverse_geocode_nominatim(lat: float, lon: float, timeout_s: float = 8.0) -> Optional[dict]:
+async def reverse_geocode_nominatim(
+    lat: float,
+    lon: float,
+    timeout_s: float = _REVGEOCODE_PROVIDER_TIMEOUT_S,
+) -> Optional[dict]:
 
     if str(os.getenv("DISABLE_NOMINATIM", "0")).lower() in ("1", "true", "yes", "on"):
         return None
@@ -7939,15 +7979,27 @@ async def reverse_geocode_nominatim(lat: float, lon: float, timeout_s: float = 8
         return None
 
     key = _revgeo_cache_key(lat, lon)
-    now = time.time()
+    cache_key = f"{key[0]}:{key[1]}"
     try:
-        hit = _REVGEOCODE_CACHE.get(key)
-        if hit:
-            ts, data = hit
-            if (now - ts) <= max(30.0, float(_REVGEOCODE_CACHE_TTL_S)):
-                return data
-    except Exception:
-        pass
+        cached = get_cached_reverse_geocode(DB_FILE, cache_key)
+    except sqlite3.Error:
+        logger.warning("Shared reverse-geocode cache lookup failed", exc_info=True)
+        cached = None
+    if cached is not None:
+        return cached
+
+    try:
+        lease_token = acquire_reverse_geocode_provider(
+            DB_FILE,
+            "nominatim",
+            max_concurrency=_REVGEOCODE_PROVIDER_CONCURRENCY,
+            lease_seconds=int(_REVGEOCODE_PROVIDER_TIMEOUT_S) + 2,
+        )
+    except sqlite3.Error:
+        logger.warning("Reverse-geocode provider admission failed", exc_info=True)
+        return None
+    if not lease_token:
+        return None
 
     params = {
         "format": "jsonv2",
@@ -7961,21 +8013,64 @@ async def reverse_geocode_nominatim(lat: float, lon: float, timeout_s: float = 8
         "Accept": "application/json",
     }
 
+    data: Optional[dict] = None
+    provider_succeeded = False
     try:
-        async with httpx.AsyncClient(timeout=timeout_s, headers=headers, follow_redirects=True) as ac:
-            r = await ac.get(_NOMINATIM_URL, params=params)
-            if r.status_code != 200:
-                return None
-            data = r.json() if r.text else None
-            if not isinstance(data, dict):
-                return None
+        bounded_timeout = max(1.0, min(float(timeout_s), _REVGEOCODE_PROVIDER_TIMEOUT_S))
+        async with httpx.AsyncClient(
+            timeout=bounded_timeout,
+            headers=headers,
+            follow_redirects=True,
+        ) as ac:
+            async with ac.stream("GET", _NOMINATIM_URL, params=params) as response:
+                content_length = response.headers.get("content-length", "")
+                declared_too_large = (
+                    content_length.isdigit()
+                    and int(content_length) > _REVGEOCODE_PROVIDER_RESPONSE_MAX_BYTES
+                )
+                if response.status_code == 200 and not declared_too_large:
+                    body = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        if len(body) + len(chunk) > _REVGEOCODE_PROVIDER_RESPONSE_MAX_BYTES:
+                            body.clear()
+                            break
+                        body.extend(chunk)
+                    if body:
+                        candidate = json.loads(bytes(body))
+                        if isinstance(candidate, dict):
+                            data = candidate
+                            provider_succeeded = True
     except Exception:
+        data = None
+    finally:
+        try:
+            record_reverse_geocode_provider_result(
+                DB_FILE,
+                "nominatim",
+                succeeded=provider_succeeded,
+                failure_threshold=_REVGEOCODE_PROVIDER_FAILURE_THRESHOLD,
+                circuit_open_seconds=_REVGEOCODE_PROVIDER_CIRCUIT_S,
+            )
+        except sqlite3.Error:
+            logger.warning("Reverse-geocode circuit update failed", exc_info=True)
+        try:
+            release_reverse_geocode_provider(DB_FILE, lease_token)
+        except sqlite3.Error:
+            logger.warning("Reverse-geocode provider lease release failed", exc_info=True)
+
+    if data is None:
         return None
 
     try:
-        _REVGEOCODE_CACHE[key] = (now, data)
-    except Exception:
-        pass
+        put_cached_reverse_geocode(
+            DB_FILE,
+            cache_key,
+            data,
+            ttl_seconds=_REVGEOCODE_CACHE_TTL_S,
+            max_entries=_REVGEOCODE_CACHE_MAX_ENTRIES,
+        )
+    except sqlite3.Error:
+        logger.warning("Shared reverse-geocode cache update failed", exc_info=True)
     return data
 
 def _pick_first(addr: dict, keys: list[str]) -> str:
@@ -8115,7 +8210,13 @@ Rules:
 - No quotes.
 - No extra words.
 """.strip()
-async def fetch_street_name_llm(lat: float, lon: float, preferred_model: Optional[str] = None) -> str:
+async def fetch_street_name_llm(
+    lat: float,
+    lon: float,
+    preferred_model: Optional[str] = None,
+    *,
+    allow_model_provider: bool = True,
+) -> str:
 
 
 
@@ -8131,6 +8232,11 @@ async def fetch_street_name_llm(lat: float, lon: float, preferred_model: Optiona
             offline_line = ""
 
     base_guess = online_line or offline_line or "Unknown Location"
+
+    # The interactive reverse-geocode route is not metered, so it uses the
+    # deterministic provider/local result and cannot spend model-provider quota.
+    if not allow_model_provider:
+        return base_guess
 
  
     addr = (nom_data.get("address") if isinstance(nom_data, dict) else None) or {}
@@ -14467,12 +14573,36 @@ async def reverse_geocode_route():
         lon = parse_safe_float(lon_str)
     except ValueError:
         return jsonify({"error": "Invalid coordinates"}), 400
+    if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        return jsonify({"error": "Invalid coordinates"}), 400
 
     username = session.get("username", "")
     user_id = get_user_id(username) if username else None
-    preferred = get_user_preferred_model(user_id) if user_id else "openai"
+    if user_id is None:
+        return jsonify({"error": "User not found"}), 404
 
-    location = await fetch_street_name_llm(lat, lon, preferred_model=preferred)
+    try:
+        admission = reserve_reverse_geocode_request(
+            DB_FILE,
+            user_id=int(user_id),
+            client_ip=request.remote_addr,
+            policy=_REVGEOCODE_ADMISSION_POLICY,
+        )
+    except sqlite3.Error:
+        logger.exception("Reverse-geocode admission storage unavailable")
+        return jsonify({"error": "Reverse geocoding unavailable"}), 503
+    if not admission.allowed:
+        response = jsonify({"error": "Rate limit exceeded. Try again later."})
+        response.headers["Retry-After"] = str(
+            _REVGEOCODE_ADMISSION_POLICY.window_seconds
+        )
+        return response, 429
+
+    location = await fetch_street_name_llm(
+        lat,
+        lon,
+        allow_model_provider=False,
+    )
     return jsonify({"street_name": location}), 200
 
 
