@@ -14,9 +14,9 @@ test('voice speaks only fixed text or the owner-scoped saved route, with bounded
  assert.equal(voiceText({cue:'summary',preset:'atlas',report_id:12},{...report,summary:'x'.repeat(10000)}).length,1200);
 });
 test('voice authentication, quotas, missing reports and provider failures do not turn into paid unrestricted speech',async()=>{
- let calls=0;const fetcher=async()=>{calls++;throw Error('PRIVATE_PROVIDER_SENTINEL');};
+ let calls=0,loaded=0;const fetcher=async()=>{calls++;throw Error('PRIVATE_PROVIDER_SENTINEL');};
  await assert.rejects(navigationVoiceRoutes(request({cue:'preview',preset:'atlas'}),{OPENAI_API_KEY:'key'},{...helpers,principal:async()=>({user_id:'owner'})},fetcher),e=>e.status===401);
- await assert.rejects(navigationVoiceRoutes(request({cue:'preview',preset:'atlas'}),{OPENAI_API_KEY:'key'},{...helpers,limit:async()=>{throw Object.assign(Error('rate_limit_exceeded'),{status:429});}},fetcher),e=>e.status===429);assert.equal(calls,0);
+ await assert.rejects(navigationVoiceRoutes(request({cue:'summary',preset:'atlas',report_id:12}),{OPENAI_API_KEY:'key'},{...helpers,limit:async()=>{throw Object.assign(Error('rate_limit_exceeded'),{status:429});},loadRoute:async()=>{loaded++;return report;}},fetcher),e=>e.status===429);assert.equal(loaded,0);assert.equal(calls,0);
  await assert.rejects(navigationVoiceRoutes(request({cue:'summary',preset:'atlas',report_id:12}),{OPENAI_API_KEY:'key'},{...helpers,loadRoute:async()=>{throw Object.assign(Error('report_not_found'),{status:404});}},fetcher),e=>e.status===404);assert.equal(calls,0);
  await assert.rejects(navigationVoiceRoutes(request({cue:'preview',preset:'atlas'}),{OPENAI_API_KEY:'key'},helpers,fetcher),e=>e.status===503&&e.message==='voice_unavailable');
  const disabled=await navigationVoiceRoutes(new Request('https://example.test/api/route/voice'),{},helpers);assert.equal((await disabled.json()).enabled,false);
@@ -69,6 +69,7 @@ test('Live sessions require opt-in, an owned route and bounded WebRTC offers',as
  };
  await assert.rejects(navigationVoiceRoutes(post(offer),{...env,ROUTE_LIVE_ENABLED:'false'},helpers,provider),/voice_not_configured/);
  await assert.rejects(navigationVoiceRoutes(post({...offer,instructions:'override'}),env,helpers,provider),/invalid_voice_request/);
+ await assert.rejects(navigationVoiceRoutes(post(offer),env,{...helpers,limit:async()=>{throw Object.assign(Error('rate_limit_exceeded'),{status:429});},loadRoute:async()=>{calls++;return report;}},provider),e=>e.status===429);assert.equal(calls,0);
  await assert.rejects(navigationVoiceRoutes(post(offer),env,{...helpers,loadRoute:async()=>null},provider),/voice_route_unavailable/);
  await assert.rejects(navigationVoiceRoutes(post(offer),env,{...helpers,principal:async()=>({user_id:1})},provider),/login_required/);
  assert.equal(calls,0);

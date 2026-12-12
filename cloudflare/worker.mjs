@@ -34,6 +34,7 @@ async function homeAssessment(request,env){
   browserOrigin(request);const p=await principal(request,env);
   if(!p.session_hash)fail('login_required',401);
   if(!env.OPENAI_API_KEY)fail('home_model_not_configured',503);
+  await limitReportRead(request,env,p.user_id);
   const model=env.OPENAI_HOME_MODEL??'gpt-5.5';
   const source=await query(env,"SELECT id,rowid AS report_id,created_at FROM api_requests WHERE user_id=? AND status='completed' AND operation_kind!='image' AND created_at>=? ORDER BY created_at DESC,rowid DESC LIMIT 1",p.user_id,now()-90*86400).first();
   if(!source)fail('home_source_required',409);
@@ -81,6 +82,13 @@ async function limit(env,key,count=30,seconds=300){
     ON CONFLICT(key) DO UPDATE SET count=count+1 RETURNING count`,`${key}:${window}`,now()+seconds).first();
   const rate={limit:count,remaining:Math.max(0,count-row.count),reset:(window+1)*seconds};if(row.count>count)throw Object.assign(new Error('rate_limit_exceeded'),{status:429,rate,retry_after:Math.max(1,rate.reset-now())});return rate;
 }
+async function limitReportRead(request,env,user){
+  // One operation budget covers browser sessions and bearer credentials before stored-object work.
+  await limit(env,'report-read-account:'+user,120,60);
+  const ip=await hmac(env.QRS_API_KEY_PEPPER,request.headers.get('CF-Connecting-IP')??'local');
+  await limit(env,'report-read-ip:'+ip,240,60);
+  await limit(env,'report-read-global',6000,60);
+}
 async function principal(request,env,apiOnly=false){
   const authorization=request.headers.get('Authorization');
   if(authorization){
@@ -105,8 +113,9 @@ async function account(env,user){
   const a=await query(env,'SELECT plan,credits FROM accounts WHERE user_id=?',user).first();
   const free=await freeAllowance(env,user);return {plan:a.plan,status:'active',api_credits:a.credits+free.api_trial_remaining,paid_credits:a.credits,browser_scan_credits:a.credits+free.browser_remaining,free_allowance:free};
 }
-async function replay(env,p,row){
+async function replay(request,env,p,row){
   if(row.status!=='completed')fail('idempotency_conflict',409);
+  await limitReportRead(request,env,p.user_id);
   const obj=await env.REPORTS.get(reportPath(p.user_id,row.id));
   if(!obj)fail('report_unavailable',503);
   const payload=await decryptReport(env.QRS_REPORT_KEY,p.user_id,row.id,await obj.text());
@@ -121,7 +130,7 @@ async function runScan(request,env,p){
   const keyID=p.key_id;
   await limit(env,'scan:'+keyID,20,60);
   const existing=await query(env,'SELECT id,status,operation_kind FROM api_requests WHERE api_key_id=? AND idempotency_key=?',keyID,idem).first();
-  if(existing){if(existing.operation_kind!=='scan')fail('idempotency_conflict',409);return replay(env,p,existing);}
+  if(existing){if(existing.operation_kind!=='scan')fail('idempotency_conflict',409);return replay(request,env,p,existing);}
   await ensureReportCapacity(env,p.user_id);
   // API keys and browser scans share one account budget for new inference work.
   await limit(env,'scan-user:'+p.user_id,20,60);
@@ -131,7 +140,7 @@ async function runScan(request,env,p){
       VALUES (?,?,?,?,'reserved',?,?,?,NULL) RETURNING rowid`,id,keyID,p.user_id,idem,createdAt+900,createdAt,createdAt).first();
   }catch(e){
     const race=await query(env,'SELECT id,status,operation_kind FROM api_requests WHERE api_key_id=? AND idempotency_key=?',keyID,idem).first();
-    if(race){if(race.operation_kind!=='scan')fail('idempotency_conflict',409);return replay(env,p,race);}
+    if(race){if(race.operation_kind!=='scan')fail('idempotency_conflict',409);return replay(request,env,p,race);}
     if(String(e).includes('api_key_no_longer_valid'))fail('invalid_api_key',401);if(String(e).includes('billing_account_restricted'))fail('billing_account_restricted',403);if(String(e).includes('reservation_not_allowed'))fail('insufficient_api_credits',402);
     throw e;
   }
@@ -173,12 +182,12 @@ async function runVisualRoute(request,env,p){
   if(input.vehicle_id){input.vehicle=await vehicleFor(env,p.user_id,input.vehicle_id);if(!['car','motorcycle','truck'].includes(input.vehicle.kind))fail('vehicle_mode_incompatible',400);input.vehicle_scope=guidanceScope(input.vehicle);}
   const keyID=p.key_id??'web:'+p.user_id;
   await query(env,'INSERT OR IGNORE INTO api_keys(id,user_id,key_hash,created_at) VALUES (?,?,?,?)',keyID,p.user_id,await hmac(env.QRS_API_KEY_PEPPER,'web-session-v1:'+p.user_id),now()).run();
-  const prior=await query(env,'SELECT id,status,operation_kind FROM api_requests WHERE api_key_id=? AND idempotency_key=?',keyID,idem).first();if(prior){if(prior.operation_kind!=='route')fail('idempotency_conflict',409);if(prior.status==='refunded')fail('route_analysis_failed',409);return replay(env,p,prior);}
+  const prior=await query(env,'SELECT id,status,operation_kind FROM api_requests WHERE api_key_id=? AND idempotency_key=?',keyID,idem).first();if(prior){if(prior.operation_kind!=='route')fail('idempotency_conflict',409);if(prior.status==='refunded')fail('route_analysis_failed',409);return replay(request,env,p,prior);}
   await limit(env,'visual-route:'+p.user_id,env.SITE_SETTINGS?.route_user_hour??6,3600);await limit(env,'visual-route-global',env.SITE_SETTINGS?.route_global_hour??60,3600);
   await ensureReportCapacity(env,p.user_id);
   const id=crypto.randomUUID(),createdAt=now();let reservation;
   try{reservation=await query(env,`INSERT INTO api_requests(id,api_key_id,user_id,idempotency_key,status,lease_expires_at,created_at,updated_at,operation_kind,billable_started_at) VALUES (?,?,?,?,'reserved',?,?,?,'route',NULL) RETURNING rowid`,id,keyID,p.user_id,idem,createdAt+900,createdAt,createdAt).first();}
-  catch(e){const race=await query(env,'SELECT id,status,operation_kind FROM api_requests WHERE api_key_id=? AND idempotency_key=?',keyID,idem).first();if(race){if(race.operation_kind!=='route')fail('idempotency_conflict',409);return replay(env,p,race);}if(String(e).includes('api_key_no_longer_valid'))fail('invalid_api_key',401);if(String(e).includes('billing_account_restricted'))fail('billing_account_restricted',403);if(String(e).includes('reservation_not_allowed'))fail('insufficient_api_credits',402);throw e;}
+  catch(e){const race=await query(env,'SELECT id,status,operation_kind FROM api_requests WHERE api_key_id=? AND idempotency_key=?',keyID,idem).first();if(race){if(race.operation_kind!=='route')fail('idempotency_conflict',409);return replay(request,env,p,race);}if(String(e).includes('api_key_no_longer_valid'))fail('invalid_api_key',401);if(String(e).includes('billing_account_restricted'))fail('billing_account_restricted',403);if(String(e).includes('reservation_not_allowed'))fail('insufficient_api_credits',402);throw e;}
   let billableStarted=false;
   try{
     await beginBillableWork(env,id,now());billableStarted=true;
@@ -213,9 +222,10 @@ async function routes(request,env,context){
   const content=await adminContentRoutes(request,env,{principal:authenticated,limit});if(content)return content;
   const blog=await publicBlog(request,env);if(blog)return blog;
   const billing=await billingRoutes(request,env,{principal:authenticated,limit,isAdmin});if(billing)return billing;
-  const feature=await garageRoutes(request,env,{principal:authenticated,limit,hmac})??await aviationRoutes(request,env,{principal:authenticated,limit});if(feature)return feature;
+  const feature=await garageRoutes(request,env,{principal:authenticated,limit,limitReportRead,hmac})??await aviationRoutes(request,env,{principal:authenticated,limit});if(feature)return feature;
 
   const voice=await navigationVoiceRoutes(request,env,{principal:authenticated,limit,loadRoute:async(user,id)=>{
+    await limitReportRead(request,env,user);
     const row=await query(env,"SELECT id FROM api_requests WHERE rowid=? AND user_id=? AND status='completed' AND operation_kind='route' AND created_at>=?",id,user,now()-90*86400).first();
     if(!row)fail('report_not_found',404);const object=await env.REPORTS.get(reportPath(user,row.id));if(!object)fail('report_unavailable',503);
     return decryptReport(env.QRS_REPORT_KEY,user,row.id,await object.text());
@@ -350,7 +360,7 @@ async function routes(request,env,context){
     const p=await principal(request,env);requireScope(p,'scans:read');const rows=await query(env,"SELECT rowid AS report_id,created_at FROM api_requests WHERE user_id=? AND status='completed' AND operation_kind!='image' AND created_at>=? ORDER BY created_at DESC LIMIT 100",p.user_id,now()-90*86400).all();return json(rows.results);
   }
   if(/^\/api\/(?:v1\/)?reports\/\d+$/.test(path)&&request.method==='GET'){
-    const p=api?apiPrincipal:await principal(request,env);requireScope(p,'scans:read');if(!Number.isSafeInteger(Number(path.split('/').pop()))||Number(path.split('/').pop())<1)fail('invalid_report_id',400);const row=await query(env,"SELECT id,created_at FROM api_requests WHERE rowid=? AND user_id=? AND status='completed' AND operation_kind!='image'",Number(path.split('/').pop()),p.user_id).first();
+    const p=api?apiPrincipal:await principal(request,env);requireScope(p,'scans:read');const reportID=Number(path.split('/').pop());if(!Number.isSafeInteger(reportID)||reportID<1)fail('invalid_report_id',400);await limitReportRead(request,env,p.user_id);const row=await query(env,"SELECT id,created_at FROM api_requests WHERE rowid=? AND user_id=? AND status='completed' AND operation_kind!='image'",reportID,p.user_id).first();
     if(!row)fail('report_not_found',404);if(row.created_at<now()-90*86400)fail('report_expired',410);
     const obj=await env.REPORTS.get(reportPath(p.user_id,row.id));if(!obj)fail('report_unavailable',503);
     return json(await decryptReport(env.QRS_REPORT_KEY,p.user_id,row.id,await obj.text()));
