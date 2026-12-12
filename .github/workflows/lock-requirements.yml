@@ -1,21 +1,20 @@
-name: Lock requirements + ML-DSA sign lock manifest
+name: Generate requirements lock candidate
 
 permissions:
-  contents: write
+  contents: read
 
 on:
   workflow_dispatch:
   push:
     paths:
       - requirements.in
-      - scripts/resign-pq-lock.py
       - .github/workflows/lock-requirements.yml
 
 jobs:
-  lock_and_pq_sign:
+  generate_lock_candidate:
     runs-on: ubuntu-latest
     container:
-      image: python:3.12-slim
+      image: python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
 
     defaults:
       run:
@@ -29,19 +28,17 @@ jobs:
       PQ_SIGNATURE_ALG: "ML-DSA-44"
 
     steps:
-      - name: Install checkout and build tools
+      - name: Install checkout tools
         run: |
           set -euo pipefail
           apt-get update
-          apt-get install -y --no-install-recommends \
-            ca-certificates curl coreutils \
-            cmake ninja-build build-essential pkg-config git
+          apt-get install -y --no-install-recommends ca-certificates git
           rm -rf /var/lib/apt/lists/*
 
-      # Git must exist before Checkout. Otherwise actions/checkout falls back to
-      # an archive download, which has no .git directory for the commit step.
-      - name: Checkout repo
+      - name: Checkout repo without persisted credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24
+        with:
+          persist-credentials: false
 
       - name: Set up supported Node.js runtime
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0, Node 24
@@ -54,15 +51,15 @@ jobs:
       - name: Install supported lock tooling
         run: |
           set -euo pipefail
-          # Keep pip on the API level explicitly supported by pip-tools 7.5.3.
-          # Do not upgrade pip independently: pip-tools uses pip internals.
+          # This job produces an unsigned review candidate and has no repository
+          # write authority. Trusted maintainers sign only after reviewing it.
           python -m pip install --no-cache-dir --upgrade \
             "pip==26.0.1" \
             "pip-tools==7.5.3"
           python -m pip --version
           pip-compile --version
 
-      - name: Generate hash-locked requirements.txt
+      - name: Generate hash-locked requirements candidate
         run: |
           set -euo pipefail
           rm -f requirements.txt
@@ -72,52 +69,13 @@ jobs:
             --output-file requirements.txt \
             requirements.in
 
-      - name: Build and install verified liboqs
-        run: |
-          set -euo pipefail
-          LIBOQS_URL="https://github.com/open-quantum-safe/liboqs/archive/refs/tags/${LIBOQS_VERSION}.tar.gz"
-          echo "LIBOQS_URL=${LIBOQS_URL}" >> "$GITHUB_ENV"
-
-          curl --proto '=https' --tlsv1.2 -fsSL --retry 5 \
-            -o /tmp/liboqs.tar.gz "${LIBOQS_URL}"
-          echo "${LIBOQS_SHA256}  /tmp/liboqs.tar.gz" | sha256sum -c -
-
-          mkdir -p /tmp/liboqs-src
-          tar -xzf /tmp/liboqs.tar.gz -C /tmp/liboqs-src --strip-components=1
-          cmake -S /tmp/liboqs-src -B /tmp/liboqs-src/build \
-            -DCMAKE_INSTALL_PREFIX=/usr/local \
-            -DBUILD_SHARED_LIBS=ON \
-            -DOQS_USE_OPENSSL=OFF \
-            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-            -G Ninja
-          cmake --build /tmp/liboqs-src/build --parallel
-          cmake --install /tmp/liboqs-src/build
-          ldconfig
-          rm -rf /tmp/liboqs-src /tmp/liboqs.tar.gz
-
-      - name: Install liboqs-python
-        run: |
-          set -euo pipefail
-          cat > /tmp/liboqs-python.requirements.txt <<'EOF'
-          liboqs-python==0.16.0 \
-              --hash=sha256:50bb11a9767b88f68099cedef8de09f798f31eaba1aa18b483988bfcd50df440 \
-              --hash=sha256:ee01445ccfbeab8dced956a642ce1eb5ba69438caba7ec291eea14083627d5c0
-          EOF
-          python -m pip install --no-cache-dir --require-hashes -r /tmp/liboqs-python.requirements.txt
-          python - <<'PY'
-          import oqs
-          enabled = set(oqs.get_enabled_sig_mechanisms())
-          assert "ML-DSA-44" in enabled, f"ML-DSA-44 unavailable; enabled={sorted(enabled)}"
-          print("oqs ready: ML-DSA-44 enabled")
-          PY
-
-      - name: Prepend verified provenance header
+      - name: Prepend provenance header
         run: |
           set -euo pipefail
           {
             echo "# liboqs_version=${LIBOQS_VERSION}"
             echo "# liboqs_tarball_sha256=${LIBOQS_SHA256}"
-            echo "# liboqs_tarball_url=${LIBOQS_URL}"
+            echo "# liboqs_tarball_url=https://github.com/open-quantum-safe/liboqs/archive/refs/tags/${LIBOQS_VERSION}.tar.gz"
             echo "# liboqs_python_version=${LIBOQS_PYTHON_VERSION}"
             echo "# pq_signature_alg=${PQ_SIGNATURE_ALG}"
             echo "# pq_manifest=lock.manifest.json"
@@ -129,38 +87,13 @@ jobs:
           } > requirements.tmp
           mv requirements.tmp requirements.txt
 
-      - name: ML-DSA sign canonical lock manifest
-        run: |
-          set -euo pipefail
-          python scripts/resign-pq-lock.py
-
-      - name: Verify generated lock and signature
-        run: |
-          set -euo pipefail
-          python verify.py
-
-      - name: Commit regenerated signed lock
-        run: |
-          set -euo pipefail
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          git -C "$GITHUB_WORKSPACE" config user.name "github-actions[bot]"
-          git -C "$GITHUB_WORKSPACE" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git -C "$GITHUB_WORKSPACE" add \
-            requirements.txt lock.manifest.json lock.manifest.pqsig pq_pubkey.b64
-          if git -C "$GITHUB_WORKSPACE" diff --cached --quiet; then
-            echo "Signed dependency lock is already current."
-          else
-            git -C "$GITHUB_WORKSPACE" commit -m "Regenerate signed dependency lock"
-            git -C "$GITHUB_WORKSPACE" push origin "HEAD:${GITHUB_REF_NAME}"
-          fi
-
-      - name: Upload lock + PQ materials
+      # The mutable lock tooling never receives signing authority or repository
+      # write credentials. This unsigned candidate requires independent review
+      # before a trusted maintainer runs scripts/resign-pq-lock.py.
+      - name: Upload unsigned lock candidate
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2, Node 24
         with:
-          name: pq-locked-requirements
-          path: |
-            requirements.txt
-            lock.manifest.json
-            lock.manifest.pqsig
-            pq_pubkey.b64
+          name: unsigned-requirements-lock-${{ github.sha }}
+          path: requirements.txt
+          if-no-files-found: error
           retention-days: 30

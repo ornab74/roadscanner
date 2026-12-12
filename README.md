@@ -2752,9 +2752,12 @@ Dependabot proposes weekly updates for Python dependencies, Docker base images,
 and GitHub Actions. These are reviewable pull requests, not unattended production
 updates. This matters because `requirements.txt` is hash-locked and its
 provenance is authenticated by the repository's ML-DSA signed lock manifest:
-dependency changes must go through the existing lock-generation and signature
-workflow. Do not edit the lock file by hand or bulk-upgrade packages on a live
-server.
+the lock workflow publishes only an unsigned candidate artifact and has no
+repository write credentials or signing authority. Review that candidate in a
+trusted checkout, regenerate it there for comparison, then let a maintainer run
+`scripts/resign-pq-lock.py` and commit the lock, manifest, signature, and public
+key together. Do not edit the lock file by hand or bulk-upgrade packages on a
+live server.
 
 ### CVE-2026-98432: kernel update and reboot
 
@@ -2786,8 +2789,9 @@ hardening improvement, not proof that a specific exploit existed.
 
 No dependency version was changed. The Python dependency file is hash-locked
 and authenticated by the ML-DSA manifest, so package upgrades must be driven by
-actual `pip-audit`/Trivy findings and regenerated through the signed-lock
-workflow rather than by an unreviewed bulk upgrade.
+actual `pip-audit`/Trivy findings. Use the read-only lock workflow to produce an
+unsigned candidate, regenerate and review it independently, and sign it from a
+trusted checkout rather than accepting an unreviewed bulk upgrade.
 
 
 ### Cloudflare garage and aircraft briefings
