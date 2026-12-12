@@ -97,7 +97,7 @@ These files must not be printed in logs, committed, or included in Docker contex
 ## Validate before routing the domain
 
 1. Apply migrations and verify the actual D1 credit invariants.
-   Apply `0021_billable_work_accounting.sql` before deploying the Worker that
+   Apply `0022_billable_work_accounting.sql` before deploying the Worker that
    reads `billable_started_at`; omitted markers from an older Worker fail closed.
 2. Verify the model checksum, container readiness, signed inference requests,
    and signed responses with the real model.

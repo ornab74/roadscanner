@@ -8,11 +8,13 @@ const now=()=>Math.floor(Date.now()/1000),json=(v,s=200,h={})=>Response.json(v,{
 const fail=(m,s)=>{throw Object.assign(new Error(m),{status:s});};
 const q=(env,sql,...args)=>env.DB.prepare(sql).bind(...args);
 const audit=(env,p,action,target,detail={})=>q(env,'INSERT INTO security_audit VALUES (?,?,?,?,?,?)',crypto.randomUUID(),p.user_id,action,target,JSON.stringify(detail),now());
+const currentAdminSQL=`EXISTS(SELECT 1 FROM sessions s JOIN user_roles r ON r.user_id=s.user_id WHERE s.token_hash=? AND s.user_id=? AND s.expires_at>? AND s.elevated_until>? AND ${factorPolicySQL()} AND r.role='admin')`;
+const adminActionAuditSQL="EXISTS(SELECT 1 FROM security_audit WHERE id=? AND actor_id=? AND action=? AND target_id=?)";
 const bytes64=bytes=>btoa(String.fromCharCode(...bytes));
 const from64=value=>Uint8Array.from(atob(value),x=>x.charCodeAt(0));
 function label(value,fallback){const s=value??fallback;if(typeof s!=='string'||!s.trim()||s.length>60||/[\x00-\x1f\x7f]/.test(s))fail('invalid_name',400);return s.trim();}
 export async function isAdmin(env,id){return !!await q(env,"SELECT user_id FROM user_roles WHERE user_id=? AND role='admin'",id).first();}
-export async function requireElevated(env,p){if(!p.session_hash)fail('login_required',401);const r=await q(env,`SELECT elevated_until FROM sessions s WHERE token_hash=? AND user_id=? AND expires_at>? AND ${factorPolicySQL()}`,p.session_hash,p.user_id,now()).first();if(!r||r.elevated_until<=now())fail('reauthentication_required',403);}
+export async function requireElevated(env,p){if(!p.session_hash)fail('login_required',401);const r=await q(env,`SELECT s.elevated_until,c.password_hash,c.password_salt FROM sessions s JOIN user_credentials c ON c.user_id=s.user_id WHERE s.token_hash=? AND s.user_id=? AND s.expires_at>? AND ${factorPolicySQL()}`,p.session_hash,p.user_id,now()).first();if(!r||r.elevated_until<=now())fail('reauthentication_required',403);return r;}
 export async function securityRoutes(request,env,{principal,limit}){
  const url=new URL(request.url),path=url.pathname,method=request.method;
  if(!path.startsWith('/api/security/')&&!path.startsWith('/api/admin/')&&!path.startsWith('/auth/passkey/')&&path!=='/api/keys'&&!path.startsWith('/api/keys/'))return null;
@@ -73,9 +75,9 @@ export async function securityRoutes(request,env,{principal,limit}){
  if(path==='/api/security/activity'&&method==='GET')return json((await q(env,'SELECT action,created_at FROM security_audit WHERE actor_id=? ORDER BY created_at DESC LIMIT 30',p.user_id).all()).results);
  if(path==='/api/keys'&&method==='GET')return json((await q(env,"SELECT id,name,scopes,created_at,expires_at,last_used_at,revoked_at FROM api_keys WHERE user_id=? AND id NOT LIKE 'web:%' ORDER BY created_at DESC LIMIT 100",p.user_id).all()).results);
  if(path==='/api/keys'&&method==='POST'){
-  await requireElevated(env,p);const data=await readJSON(request,2048),name=label(data.name,'API key'),scopes=validateScopes(data.scopes),days=data.expires_in_days??90;if(!Number.isInteger(days)||days<1||days>365)fail('invalid_expiry',400);
+  const authorization=await requireElevated(env,p),data=await readJSON(request,2048),name=label(data.name,'API key'),scopes=validateScopes(data.scopes),days=data.expires_in_days??90;if(!Number.isInteger(days)||days<1||days>365)fail('invalid_expiry',400);
   if((await q(env,"SELECT COUNT(*) AS n FROM api_keys WHERE user_id=? AND id NOT LIKE 'web:%' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)",p.user_id,now()).first()).n>=20)fail('api_key_limit',409);
-  const token='qrs_live_'+randomToken().slice(0,10)+'_'+randomToken(),id=crypto.randomUUID();await env.DB.batch([q(env,'INSERT INTO api_keys(id,user_id,key_hash,created_at,name,expires_at,scopes) VALUES (?,?,?,?,?,?,?)',id,p.user_id,await hmac(env.QRS_API_KEY_PEPPER,token),now(),name,now()+days*86400,JSON.stringify(scopes)),audit(env,p,'api_key.created',id,{name,days,scopes})]);return json({id,key:token,scopes,expires_at:now()+days*86400},201);
+  const token='qrs_live_'+randomToken().slice(0,10)+'_'+randomToken(),id=crypto.randomUUID(),created=now(),expires=created+days*86400,detail=JSON.stringify({name,days,scopes});const issued=await env.DB.batch([q(env,`INSERT INTO api_keys(id,user_id,key_hash,created_at,name,expires_at,scopes) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM sessions s JOIN user_credentials c ON c.user_id=s.user_id WHERE s.token_hash=? AND s.user_id=? AND s.expires_at>unixepoch() AND s.elevated_until>unixepoch() AND ${factorPolicySQL()} AND c.password_hash=? AND c.password_salt=?) RETURNING id`,id,p.user_id,await hmac(env.QRS_API_KEY_PEPPER,token),created,name,expires,JSON.stringify(scopes),p.session_hash,p.user_id,authorization.password_hash,authorization.password_salt),q(env,"INSERT INTO security_audit SELECT ?,?,'api_key.created',?,?,? WHERE EXISTS(SELECT 1 FROM api_keys WHERE id=? AND user_id=?)",crypto.randomUUID(),p.user_id,id,detail,created,id,p.user_id)]);if(!issued[0].results.length)fail('reauthentication_required',403);return json({id,key:token,scopes,expires_at:expires},201);
  }
  if(path.startsWith('/api/keys/')&&method==='DELETE'){
   await requireElevated(env,p);const id=path.slice('/api/keys/'.length);if(!await q(env,"SELECT id FROM api_keys WHERE id=? AND user_id=? AND id NOT LIKE 'web:%'",id,p.user_id).first())fail('key_not_found',404);await env.DB.batch([q(env,'UPDATE api_keys SET revoked_at=? WHERE id=? AND user_id=?',now(),id,p.user_id),audit(env,p,'api_key.revoked',id)]);return json({revoked:true});
@@ -96,15 +98,25 @@ export async function securityRoutes(request,env,{principal,limit}){
   if(path==='/api/admin/actions'&&method==='POST'){
    const d=await readJSON(request,2048);if(!['revoke_sessions','revoke_api_keys','grant_credits'].includes(d.action)||typeof d.user_id!=='string'||typeof d.reason!=='string'||d.reason.trim().length<5||d.reason.length>200)fail('invalid_admin_action',400);
    if(!await q(env,'SELECT id FROM users WHERE id=?',d.user_id).first())fail('user_not_found',404);
-   const statements=[],detail={reason:d.reason.trim()};
+   const detail={reason:d.reason.trim()};
    if(d.action==='grant_credits'){
     if(!Number.isInteger(d.amount)||d.amount<1||d.amount>100||typeof d.reference!=='string'||!/^[a-zA-Z0-9_-]{16,80}$/.test(d.reference))fail('invalid_credit_grant',400);
     detail.amount=d.amount;detail.reference=d.reference;const id='admin:'+d.reference;
     const existing=await q(env,'SELECT user_id,delta FROM credit_ledger WHERE external_ref=?',id).first();if(existing){if(existing.user_id!==d.user_id||existing.delta!==d.amount)fail('idempotency_conflict',409);return json({applied:true,replayed:true});}
-    statements.push(q(env,"INSERT INTO credit_ledger VALUES (?,?,?,'operator_support_grant',?,?)",id,d.user_id,d.amount,id,now()));
-   }else if(d.action==='revoke_sessions')statements.push(q(env,'DELETE FROM sessions WHERE user_id=?',d.user_id));
-   else statements.push(q(env,"UPDATE api_keys SET revoked_at=? WHERE user_id=? AND id NOT LIKE 'web:%' AND revoked_at IS NULL",now(),d.user_id));
-   statements.push(audit(env,p,'admin.'+d.action,d.user_id,detail));await env.DB.batch(statements);return json({applied:true});
+   }
+   const action='admin.'+d.action,actionTime=now(),auditId=crypto.randomUUID();
+   // D1 batches are one transaction. The guarded audit row is also a request-local
+   // capability, so no support mutation can run when the final authorization fails.
+   const statements=[q(env,`INSERT INTO security_audit SELECT ?,?,?,?,?,? WHERE ${currentAdminSQL} RETURNING id`,auditId,p.user_id,action,d.user_id,JSON.stringify(detail),actionTime,p.session_hash,p.user_id,actionTime,actionTime)];
+   if(d.action==='grant_credits'){
+    const id='admin:'+d.reference;
+    statements.push(q(env,`INSERT INTO credit_ledger SELECT ?,?,?,'operator_support_grant',?,? WHERE ${currentAdminSQL} AND ${adminActionAuditSQL}`,id,d.user_id,d.amount,id,actionTime,p.session_hash,p.user_id,actionTime,actionTime,auditId,p.user_id,action,d.user_id));
+   }else if(d.action==='revoke_sessions'){
+    statements.push(q(env,`WITH current_admin AS MATERIALIZED (SELECT 1 FROM sessions s JOIN user_roles r ON r.user_id=s.user_id WHERE s.token_hash=? AND s.user_id=? AND s.expires_at>? AND s.elevated_until>? AND ${factorPolicySQL()} AND r.role='admin' AND ${adminActionAuditSQL}) DELETE FROM sessions WHERE user_id=? AND EXISTS(SELECT 1 FROM current_admin)`,p.session_hash,p.user_id,actionTime,actionTime,auditId,p.user_id,action,d.user_id,d.user_id));
+   }else{
+    statements.push(q(env,`UPDATE api_keys SET revoked_at=? WHERE user_id=? AND id NOT LIKE 'web:%' AND revoked_at IS NULL AND ${currentAdminSQL} AND ${adminActionAuditSQL}`,actionTime,d.user_id,p.session_hash,p.user_id,actionTime,actionTime,auditId,p.user_id,action,d.user_id));
+   }
+   const applied=await env.DB.batch(statements);if(applied[0].results.length!==1){if(!await isAdmin(env,p.user_id))fail('admin_required',403);await requireElevated(env,p);fail('reauthentication_required',403);}return json({applied:true});
   }
  }
  fail('not_found',404);
