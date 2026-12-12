@@ -4,6 +4,9 @@ import hashlib
 import hmac
 import json
 import unittest
+from pathlib import Path
+
+from flask import Flask, render_template_string
 
 from qrs_billing import (
     api_key_prefix,
@@ -60,6 +63,44 @@ class ScanValidationTests(unittest.TestCase):
         payload.update({"model": "llama_local", "model_selection": "openai"})
         with self.assertRaises(ScanValidationError):
             validate_scan_payload(payload)
+
+
+class ReportRenderingSecurityTests(unittest.TestCase):
+    def test_report_script_uses_json_serialized_data(self):
+        source = (Path(__file__).parents[1] / "main.py").read_text(encoding="utf-8")
+        script_start = source.index("<script>\n    const synth")
+        script_end = source.index("</script>", script_start)
+        report_script = source[script_start:script_end]
+
+        self.assertIn(
+            "const REPORT_DETAILS = {{ report_speech_details | tojson }};",
+            report_script,
+        )
+        for field in (
+            "date",
+            "location",
+            "nearest_city",
+            "vehicle_type",
+            "destination",
+            "model_used",
+            "language",
+        ):
+            self.assertIn(f"REPORT_DETAILS.{field}", report_script)
+        self.assertNotIn("{{ report[", report_script)
+
+    def test_tojson_preserves_javascript_grammar_as_data(self):
+        report_details = {
+            "destination": "`; globalThis.probe = true; // ${value}</script>",
+            "vehicle_type": "delivery van",
+        }
+        app = Flask(__name__)
+        with app.app_context():
+            serialized = render_template_string(
+                "{{ report_details | tojson }}", report_details=report_details
+            )
+
+        self.assertEqual(json.loads(serialized), report_details)
+        self.assertNotIn("</script>", serialized.lower())
 
 
 class InternalAuthenticationTests(unittest.TestCase):

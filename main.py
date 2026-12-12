@@ -12748,6 +12748,15 @@ def view_report(report_id):
     report_language = normalize_language_key(report.get('language', 'en'))
     ui_messages = get_ui_messages(report_language)
     speech_locale = language_locale(report_language)
+    report_speech_details = {
+        "date": report['timestamp'],
+        "location": f"{report['latitude']}, {report['longitude']}",
+        "nearest_city": report['street_name'],
+        "vehicle_type": report['vehicle_type'],
+        "destination": report['destination'],
+        "model_used": report['model_used'],
+        "language": language_label(report_language),
+    }
 
     return render_template_string(r"""
 <!DOCTYPE html>
@@ -12895,6 +12904,7 @@ def view_report(report_id):
     const REPORT_LANGUAGE = {{ report_language | tojson }};
     const SPEECH_LOCALE = {{ speech_locale | tojson }};
     const UI_MESSAGES = {{ ui_messages | tojson }};
+    const REPORT_DETAILS = {{ report_speech_details | tojson }};
     let utterances = [];
     let currentUtteranceIndex = 0;
     let isSpeaking = false;
@@ -13117,15 +13127,15 @@ def view_report(report_id):
         const reportContentElement = document.getElementById('reportMarkdown');
         if (!reportContentElement) return;
         const reportContent = reportContentElement.innerText || '';
-        const routeDetails = `
-            {{ ui_messages.date }}: {{ report['timestamp'] }}.
-            {{ ui_messages.location }}: {{ report['latitude'] }}, {{ report['longitude'] }}.
-            {{ ui_messages.nearest_city }}: {{ report['street_name'] }}.
-            {{ ui_messages.vehicle_type }}: {{ report['vehicle_type'] }}.
-            {{ ui_messages.destination }}: {{ report['destination'] }}.
-            {{ ui_messages.model_used }}: {{ report['model_used'] }}.
-            {{ ui_messages.language }}: {{ language_label(report.get('language', 'en')) }}.
-        `;
+        const routeDetails = [
+            [UI_MESSAGES.date, REPORT_DETAILS.date],
+            [UI_MESSAGES.location, REPORT_DETAILS.location],
+            [UI_MESSAGES.nearest_city, REPORT_DETAILS.nearest_city],
+            [UI_MESSAGES.vehicle_type, REPORT_DETAILS.vehicle_type],
+            [UI_MESSAGES.destination, REPORT_DETAILS.destination],
+            [UI_MESSAGES.model_used, REPORT_DETAILS.model_used],
+            [UI_MESSAGES.language, REPORT_DETAILS.language],
+        ].map((detail) => String(detail[0]) + ': ' + String(detail[1]) + '.').join(' ');
         const combinedText = preprocessText(reportContent + ' ' + routeDetails);
         const sentences = splitIntoSentences(combinedText).filter(s => s.length > 1);
         if (!sentences.length) {
@@ -13222,6 +13232,7 @@ def view_report(report_id):
                                   report_language=report_language,
                                   speech_locale=speech_locale,
                                   ui_messages=ui_messages,
+                                  report_speech_details=report_speech_details,
                                   wheel_color=wheel_color)
 
 
