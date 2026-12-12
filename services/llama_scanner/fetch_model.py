@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import pwd
 import re
 import secrets
 from pathlib import Path
@@ -43,7 +44,18 @@ if (
     fail("destination must be a direct GGUF child of /models")
 
 MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
-os.chmod(MODEL_PATH.parent, 0o755)
+# The initializer owns the volume. The scanner only needs group read access.
+scanner_gid = pwd.getpwnam("appuser").pw_gid
+os.chown(MODEL_PATH.parent, -1, scanner_gid)
+os.chmod(MODEL_PATH.parent, 0o750)
+if MODEL_PATH.is_symlink():
+    fail("model must be a regular file")
+
+
+def restrict_model(path: Path) -> None:
+    os.chown(path, -1, scanner_gid, follow_symlinks=False)
+    os.chmod(path, 0o440)
+
 
 if MODEL_PATH.is_file():
     existing_digest = hashlib.sha256()
@@ -52,6 +64,7 @@ if MODEL_PATH.is_file():
             existing_digest.update(existing_chunk)
     existing = existing_digest.hexdigest()
     if hmac.compare_digest(existing, EXPECTED_SHA256):
+        restrict_model(MODEL_PATH)
         print(f"model already verified: {MODEL_PATH.name}")
         raise SystemExit(0)
 
@@ -73,7 +86,7 @@ try:
         content_length = response.headers.get("content-length")
         if content_length and int(content_length) > MAX_BYTES:
             fail("model exceeds configured maximum")
-        with temporary.open("xb") as model_file:
+        with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as model_file:
             for chunk in response.iter_bytes(1024 * 1024):
                 received += len(chunk)
                 if received > MAX_BYTES:
@@ -83,7 +96,7 @@ try:
     actual = digest.hexdigest()
     if not hmac.compare_digest(actual, EXPECTED_SHA256):
         fail(f"SHA-256 mismatch ({actual})")
-    os.chmod(temporary, 0o444)
+    restrict_model(temporary)
     os.replace(temporary, MODEL_PATH)
     print(f"verified model installed: {MODEL_PATH.name} ({received} bytes)")
 finally:

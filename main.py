@@ -42,6 +42,7 @@ from argon2.exceptions import VerifyMismatchError
 from argon2.low_level import Type
 from datetime import timedelta, datetime, timezone
 import html as _html
+import stat
 try:
     from markdown2 import markdown
 except Exception:
@@ -446,7 +447,7 @@ def _detect_oqs_sig() -> Optional[str]:
 def _gen_passphrase() -> str:
     return base64.urlsafe_b64encode(os.urandom(48)).decode().rstrip("=")
 
-def bootstrap_env_keys(strict_pq2: bool = True, echo_exports: bool = False) -> None:
+def bootstrap_env_keys(strict_pq2: bool = True, export_fd: Optional[int] = None) -> None:
 
     exports: list[tuple[str,str]] = []
 
@@ -454,7 +455,6 @@ def bootstrap_env_keys(strict_pq2: bool = True, echo_exports: bool = False) -> N
     if not os.getenv("ENCRYPTION_PASSPHRASE"):
         pw = _gen_passphrase()
         os.environ["ENCRYPTION_PASSPHRASE"] = pw
-        exports.append(("ENCRYPTION_PASSPHRASE", pw))
         logger.warning("ENCRYPTION_PASSPHRASE was missing - generated for this process.")
     passphrase = os.environ["ENCRYPTION_PASSPHRASE"]
 
@@ -540,11 +540,22 @@ def bootstrap_env_keys(strict_pq2: bool = True, echo_exports: bool = False) -> N
             exports.append((ENV_SIG_PRIV_ENC_B64, base64.b64encode(enc).decode()))
             logger.debug("Generated Ed25519 signature keypair to env (fallback).")
 
-    if echo_exports:
-        print("# --- QRS bootstrap exports (persist in your secret store) ---")
-        for k, v in exports:
-            print(f"export {k}='{v}'")
-        print("# ------------------------------------------------------------")
+    if export_fd is not None:
+        _write_bootstrap_keys(export_fd, exports)
+
+
+def _write_bootstrap_keys(fd: int, exports: list[tuple[str, str]]) -> None:
+    """Only the installer supplies a private, empty file on /run."""
+    info = os.fstat(fd)
+    if (fd < 3 or not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_mode & 0o077 or info.st_size or info.st_nlink != 1):
+        raise ValueError("Expected a private bootstrap file")
+    with os.fdopen(fd, "w", encoding="ascii") as output:
+        for name, value in exports:
+            if not re.fullmatch(r"QRS_[A-Z0-9_]+", name) or "\n" in value or "\r" in value:
+                raise ValueError("Invalid bootstrap credential")
+            output.write(f"{name}={value}\n")
+
 
 if 'IDENTIFIER_RE' not in globals():
     IDENTIFIER_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
@@ -2381,7 +2392,7 @@ class KeyManager:
 
         passphrase = os.getenv(self.passphrase_env_var)
         if not passphrase:
-            logger.critical(f"The environment variable {self.passphrase_env_var} is not set.")
+            logger.critical("Required encryption passphrase is unavailable.")
             raise ValueError(f"No {self.passphrase_env_var} environment variable set")
 
         salt = _b64get_required(ENV_SALT_B64)
@@ -3254,7 +3265,7 @@ class AuditTrail:
 
 bootstrap_env_keys(
     strict_pq2=STRICT_PQ2_ONLY,
-    echo_exports=bool(int(os.getenv("QRS_BOOTSTRAP_SHOW","0")))
+    export_fd=3 if os.getenv("QRS_BOOTSTRAP_PRIVATE_FD") == "3" else None
 )
 
 
@@ -4492,6 +4503,21 @@ def blog_slug_exists(slug: str, exclude_id: Optional[int]=None) -> bool:
             cur.execute("SELECT 1 FROM blog_posts WHERE slug=? LIMIT 1", (slug,))
         return cur.fetchone() is not None
 
+def _blog_tags(value: str) -> str:
+    text = re.sub(r"[\r\n\t]+", " ", (value or "")[:8192])
+    return ",".join(part.strip() for part in text.split(",")).strip(", ")[:2000]
+
+
+def _blog_title_slug(value: str) -> str:
+    text = _html.unescape(_clean_text_fragment((value or "")[:8192]))
+    text = text.lower().translate(str.maketrans("", "", "'\"`"))
+    slug = re.sub(r"[^a-z0-9]+", "-", text).strip("-")
+    if len(slug) > 80:
+        prefix = slug[:80]
+        return prefix.rpartition("-")[0] or prefix
+    return slug
+
+
 def blog_save(
     post_id: Optional[int],
     author_id: int,
@@ -4528,11 +4554,7 @@ def blog_save(
         content_to_store = sanitize_html(raw_content_in)
         summary_to_store = sanitize_html(raw_summary_in)
 
-    raw_tags = (tags_csv or "").strip()
-    raw_tags = re.sub(r"[\r\n\t]+", " ", raw_tags)
-    raw_tags = re.sub(r"\s*,\s*", ",", raw_tags)
-    raw_tags = raw_tags.strip(", ")
-    tags_csv = raw_tags[:2000]
+    tags_csv = _blog_tags(tags_csv)
 
     if not (title_html or "").strip():
         return False, "Title is required", None, None
@@ -4542,23 +4564,11 @@ def blog_save(
     def _valid_slug_local(s: str) -> bool:
         return bool(re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", s or ""))
 
-    def _slugify_local(s: str) -> str:
-        s = re.sub(r"<[^>]+>", " ", s or "")
-        s = s.lower().strip()
-        s = re.sub(r"['\"`]+", "", s)
-        s = re.sub(r"[^a-z0-9]+", "-", s)
-        s = re.sub(r"^-+|-+$", "", s)
-        s = re.sub(r"-{2,}", "-", s)
-        if len(s) > 80:
-            s = s[:80]
-            s = re.sub(r"-+[^-]*$", "", s) or s.strip("-")
-        return s
-
     slug = (slug_in or "").strip().lower()
     if slug and not _valid_slug_local(slug):
         return False, "Slug must be lowercase letters/numbers and hyphens", None, None
     if not slug:
-        slug = _slugify_local(title_html)
+        slug = _blog_title_slug(title_html)
     if not _valid_slug_local(slug):
         return False, "Unable to derive a valid slug", None, None
 
@@ -6459,17 +6469,19 @@ def _user_id():
 def ensure_fp():
     if request.endpoint == 'static':
         return None
-    fp = request.cookies.get('qrs_fp')
-    if not fp:
-        uid = (session.get('username') or os.urandom(6).hex())
-        fp = format(_stable_seed(uid), 'x')
-        setattr(request, "_qrs_fp_to_set", fp)
-        setattr(request, "_qrs_uid", uid)
-    else:
-        # Reissue existing cookies so deployments made before the hardened
-        # attributes migrate without waiting for the one-year cookie to expire.
-        setattr(request, "_qrs_fp_to_set", fp)
-        setattr(request, "_qrs_uid", fp)
+    signer = URLSafeTimedSerializer(app.secret_key, salt="qrs-fingerprint-v1")
+    token = request.cookies.get("qrs_fp", "")
+    if token and len(token) <= 256:
+        try:
+            uid = signer.loads(token, max_age=365 * 86400)
+            if isinstance(uid, str) and re.fullmatch(r"[a-f0-9]{32}", uid):
+                request._qrs_uid = uid
+                return
+        except BadSignature:
+            pass
+    request._qrs_uid = secrets.token_hex(16)
+    request._qrs_fp_to_set = signer.dumps(request._qrs_uid)
+
 
 def _attach_cookie(resp):
     fp = getattr(request, "_qrs_fp_to_set", None)
@@ -10528,10 +10540,7 @@ async def scan_debris_for_route(
     scene_context: Optional[Mapping[str, str]] = None,
 ) -> tuple[str, str, str, str, str, str, Dict[str, Any]]:
 
-    logger.debug(
-        "Entering scan_debris_for_route: lat=%s, lon=%s, vehicle=%s, dest=%s, user=%s",
-        lat, lon, vehicle_type, destination, user_id
-    )
+    logger.debug("Starting route scan.")
 
     model_used = selected_model or "OpenAI"
     language_key = normalize_language_key(language_key)
@@ -12849,9 +12858,7 @@ def view_report(report_id):
     user_id = get_user_id(session['username'])
     report = get_hazard_report_by_id(report_id, user_id)
     if not report:
-        logger.error(
-            f"Report not found or access denied for report_id: {report_id} by user_id: {user_id}"
-        )
+        logger.warning("Report unavailable or access denied.")
         return "Report not found or access denied.", 404
 
     trigger_words = {
@@ -14479,8 +14486,8 @@ async def start_scan_route():
             default_model=get_user_preferred_model(user_id) or "openai",
             default_language=get_user_preferred_language(user_id) or "en",
         )
-    except ScanValidationError as exc:
-        return jsonify({"error": str(exc)}), 400
+    except ScanValidationError:
+        return jsonify({"error": "Invalid scan request."}), 400
 
     set_user_preferred_model(user_id, scan.model)
     set_user_preferred_language(user_id, scan.language)
@@ -14572,8 +14579,8 @@ async def api_v1_scans():
         scan = validate_scan_payload(
             parse_scan_json(request.stream.read(32 * 1024 + 1))
         )
-    except ScanValidationError as exc:
-        return jsonify({"error": str(exc)}), 400
+    except ScanValidationError:
+        return jsonify({"error": "Invalid scan request."}), 400
 
     reconcile_stale_api_requests(user_id=principal["user_id"])
     reservation, reservation_value = reserve_api_credit(

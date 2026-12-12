@@ -1002,17 +1002,23 @@ if [[ -s "$CRED_DIR/QRS_X25519_PRIV_ENC_B64.cred" ]] && ! qrs_credentials_valid;
 fi
 
 # Existing encrypted QRS credentials are materialized automatically. If this is
-# first boot, run bootstrap without network and capture only QRS export lines.
+# first boot, run bootstrap without network and pass QRS values through a private file on /run.
 if [[ ! -s "$CRED_DIR/QRS_X25519_PRIV_ENC_B64.cred" ]]; then
   BOOT_TMP="$(mktemp /run/roadscanner-pq-bootstrap.XXXXXX)"
   chmod 0600 "$BOOT_TMP"
+  chown "$SERVICE_USER" "$BOOT_TMP"
+  # Rootless Docker maps the application UID into a subordinate host UID.
+  dkr run --rm --network none --read-only --cap-drop ALL --cap-add CHOWN \
+    -v "$BOOT_TMP:/bootstrap.env" "$PYTHON_IMAGE_DIGEST" \
+    /bin/chown "$APP_UID:$APP_GID" /bootstrap.env
 
   set +e
   dkr run --rm --network none \
     -v "$RUNTIME_SECRET_DIR:/run/roadscanner-secrets:ro" \
     -v "$CONFIG_DIR/container-entrypoint.sh:/run/roadscanner-entrypoint.sh:ro" \
     --env-file "$PUBLIC_ENV" \
-    -e QRS_BOOTSTRAP_SHOW=1 \
+    -v "$BOOT_TMP:/bootstrap.env" \
+    -e QRS_BOOTSTRAP_PRIVATE_FD=3 \
     --entrypoint /bin/sh \
     "$DEPLOY_IMAGE" \
     -c '
@@ -1024,13 +1030,12 @@ if [[ ! -s "$CRED_DIR/QRS_X25519_PRIV_ENC_B64.cred" ]]; then
         export "$n=$v"
         unset v
       done
-      python -c "import main; print(\"ROADSCANNER_BOOTSTRAP_COMPLETE\")"
-    ' >"$BOOT_TMP" 2>&1
+      python -c "import main" 3>/bootstrap.env
+    ' >/dev/null 2>&1
   rc=$?
   set -e
 
   if [[ $rc -ne 0 ]]; then
-    sed -E 's/(export [A-Z0-9_]+=).*/\1<redacted>/' "$BOOT_TMP" | tail -100 >&2
     die "PQ bootstrap failed"
   fi
 
@@ -1053,10 +1058,7 @@ if [[ ! -s "$CRED_DIR/QRS_X25519_PRIV_ENC_B64.cred" ]]; then
     encrypt_credential "$key" "$value"
     qrs_export_count=$((qrs_export_count + 1))
     unset value export_line
-  done < <(
-    grep '^export QRS_' "$BOOT_TMP" |
-      sed -E "s/^export ([A-Z0-9_]+)='(.*)'$/\1=\2/"
-  )
+  done < "$BOOT_TMP"
   [[ $qrs_export_count -ge 9 ]] || die "PQ bootstrap returned too few credentials"
 
   rm -f "$BOOT_TMP"

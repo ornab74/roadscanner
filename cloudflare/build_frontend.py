@@ -174,7 +174,8 @@ canvas#wheelCanvas { position:absolute; inset:0; width:100%; height:100%; }
 @media(max-width:575px) { .hud-number { font-size:2rem; } .wheel-hud { inset:8px; } }
 ''')
 source = template('home')
-script = next(s for s in re.findall(r'<script(?:\s[^>]*)?>([\s\S]*?)</script>',source) if 'const homeUi =' in s)
+script = next(node.get_text() for node in BeautifulSoup(source, "html.parser").find_all("script")
+              if "const homeUi =" in node.get_text())
 script = ENV.from_string(script).render(home_text=HOME_TEXT)
 script = re.sub(r'\(async function themeSync\(\)\{[\s\S]*?\}\)\(\);','',script,count=1)
 script = script[:script.index('  const wheel = new RiskWheel')]

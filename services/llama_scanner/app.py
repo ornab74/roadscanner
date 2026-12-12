@@ -202,8 +202,8 @@ def classify():
         if not isinstance(payload, dict) or set(payload) != {"scene"}:
             raise ValueError("body must contain only scene")
         scene = _validated_scene(payload["scene"])
-    except (TypeError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
-        return _signed_json({"error": str(exc)}, 400, nonce)
+    except (TypeError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return _signed_json({"error": "invalid_request"}, 400, nonce)
 
     acquired = _INFERENCE_SLOT.acquire(timeout=2.0)
     if not acquired:

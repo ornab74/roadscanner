@@ -966,7 +966,7 @@ You’ll see references to **PennyLane** and a “quantum hazard scan.” In pra
 
    * `INVITE_CODE_SECRET_KEY` (HMAC base key for invites)
    * `ENCRYPTION_PASSPHRASE` (passphrase used to derive the application encryption key)
-   * Optionally: `QRS_BOOTSTRAP_SHOW=1` on first run to print out bootstrapped keys so you can persist them, then turn it off.
+   * The installer imports generated QRS keys through a private temporary file. Console key export is disabled.
    * If strict PQ2 mode: ensure `liboqs` is available in your image and let the app generate/store `QRS_PQ_*` and `QRS_SIG_*` variables.
 2. **Run the app** behind a reverse proxy with HTTPS, set cookie security (`SESSION_COOKIE_SECURE=True` is already on), and keep your CSP as shipped unless you add third-party scripts.
 3. **Rotate keys**:
@@ -1039,7 +1039,7 @@ It’s security you can **see**.
 
 * [ ] Provide `INVITE_CODE_SECRET_KEY` and `ENCRYPTION_PASSPHRASE` in a secret store.
 * [ ] Decide: strict PQ2 mode on? (Default yes.) Ensure `liboqs` in your build.
-* [ ] First run with `QRS_BOOTSTRAP_SHOW=1` (in a safe environment) to capture generated `QRS_*` envs; then lock them down and remove the flag.
+* [ ] Verify the installer persisted the generated QRS credentials before storing application data. Keep the encryption passphrase in your secret store.
 * [ ] Configure a reverse proxy (TLS), keep the CSP as shipped, and validate cookies are `Secure` + `SameSite=Strict`.
 * [ ] Create the initial admin via env variables (`admin_username`, `admin_pass`).
 * [ ] If you want session rotation, set `QRS_ROTATE_SESSION_KEY=1`.
