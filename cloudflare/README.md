@@ -21,10 +21,15 @@ The dashboard combines three views in one map workspace.
   type, date or number. Opening a saved report preserves the route and scene
   drafts. Each draft and its single undo snapshot live only in page memory.
 
+Review checks inputs locally before submission. The condition picker stages
+changes until Apply. A selected mapped section can start a scene draft, and a
+scene assessment can supply places for a route. Neither action spends a scan.
+
 The Layers menu offers streets, night view, satellite imagery, RainViewer
 radar and a choice of miles or kilometers. The browser saves only the explicit
 unit setting in local storage. A matched proposal supports a full-screen,
-location-free preview. GPS tracking requires a separate user action and pauses
+location-free preview with playback, scrubbing and optional camera following.
+GPS tracking requires a separate user action and pauses
 on backgrounding. Off-route recovery stops GPS and creates an unsubmitted draft.
 Always verify turns, restrictions and access independently. Cloudflare
 inference credits are not used.
@@ -60,6 +65,7 @@ python -m pip install playwright
 python -m playwright install chromium
 python tests/browser/planner.py
 python tests/browser/workspaces.py
+python tests/browser/journey.py
 python tests/browser/pages.py
 ```
 

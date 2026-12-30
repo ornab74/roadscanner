@@ -333,11 +333,17 @@ Choose driving or walking and a preference. For driving, **Vehicle & notes** let
 
 Use **Entrances & images** to inspect either pin, attach up to two map views or images, or preview the automatic map atlas without spending a scan. Select a thumbnail to zoom or remove that image. **Undo removal** restores the last removed image or group until the next attachment change. For map captures, **Show on map** returns to the captured view and keeps your current pins. If **Check pins** appears, review the images for old pin positions before sending them.
 
+Choose **Review** beside the scan button to check your draft locally. The checklist flags missing information, unresolved route addresses, overlapping endpoints and notes that exceed the limit after adding image and pin details. Select any row to edit it. Review works even with zero scans available. It uses no scans and does not request your location. On a small screen with the keyboard open, use **Map** and **Back** to switch between the map and form.
+
 Confirm both endpoints before selecting **Plan route**. The application captures a street overview, requests endpoint and corridor images, and tries to align the model proposal with mapped road shapes. **Compare routes** requests up to four proposals for time, turns, modeled caution and fuel. Multiple requests can return the same path. Each admitted free attempt counts. Once billable work begins, a paid attempt uses one credit even if the result asks for more context.
 
-Use [Scene scan](/dashboard#scene) to assess your own observations. Set the observation point at A and enter a destination name or address at B. Choose a vehicle type and model and add at least one observation. Use **Quick add** to select common conditions, or type your own details. Tap a selected condition again to remove it. **Clear** resets the observations and **Undo clear** restores them until your next observation edit. Blank conditions are recorded as unknown. The assessment uses the details you provide.
+Use [Scene scan](/dashboard#scene) to assess your own observations. Set the observation point at A and enter a destination name or address at B. Choose a vehicle type and model and add at least one observation. Blank conditions are recorded as unknown.
+
+Use **Quick add** for common conditions, or choose **More** to select weather, traffic, road type and obstacles together. Tap a selected condition again to remove it. **Apply to scene** updates the form. Closing the picker cancels those changes. Edit custom traffic and road descriptions directly in the form. **Clear** resets observations and **Undo clear** restores them until your next observation edit.
 
 Route and Scene scan each keep a separate draft in this tab. When you first switch, the second draft starts with the same two locations. After that, each keeps its own pins and inputs. **New** starts a fresh draft. **Undo** restores the last draft you replaced. Reloading or leaving the page clears unsaved drafts, including images.
+
+Select a mapped direction and choose **Start a scene at section…** to use its first point as A and keep the route destination. From a scene assessment, **Plan from this scene** copies both places into a route draft. Confirm a typed destination on the map before planning. The new draft leaves out observations, photos and access notes. Check the vehicle and travel mode. If a draft already exists, you can open it or start a new one. Neither choice runs a scan.
 
 If an analysis is interrupted, **Check pending scan** reuses its original request identifier. If the server never received the request, the retry can start the analysis. Check [History](/dashboard#reports) before sending a new one.
 
@@ -405,7 +411,13 @@ A marker with an `A` badge identifies the selected start point. It is a preview 
 
 Choose **Browse** in a route review to find a street, a turn or a modeled caution level. The colored strip shows mapped sections in order from the start to the destination. Select a section to highlight its line and read the details.
 
-Select **Guidance** on a matched proposal to preview the selected section in full screen. The arrows step through the proposal. Tap the section number between them to jump to another turn. Preview does not request device location. Read the limitations and verify the proposed turns before traveling. Use **Start guidance** to begin GPS tracking. The app pauses turn cues if the signal becomes stale, accuracy is low or your position leaves the proposed route. Tracking stops on exit, when you leave the app, when you press **Stop**, or when the route changes.
+Select **Guidance** on a matched proposal to preview the selected section in full screen. The arrows step through the proposal. Tap the section number between them to jump to another turn.
+
+Choose **Play** to move a blue arrow along the proposal or drag the slider to a point along the route. **Follow** zooms in on the arrow. **Overview** pauses playback and fits the whole route. The preview gives each section a few seconds, so its speed is unrelated to estimated travel time. The percentage measures distance along the proposal. Preview uses no scans and keeps GPS off.
+
+During playback or tracking, a numbered marker identifies the start of the next section when there is room on the map. For closely spaced turns, the **Then** line shows the distance from the upcoming turn to the one after it. Compact view may hide this line on small screens.
+
+Read the limitations and verify proposed turns before traveling. Use **Start guidance** to begin GPS tracking. The app pauses turn cues if the signal becomes stale, accuracy is low or your position leaves the proposed route. Tracking stops on exit, when you leave the app, when you press **Stop**, or when the route changes.
 
 Dragging the map or choosing **Overview** pauses automatic centering. **Recenter** resumes following your GPS position. When GPS is paused or unavailable, choose **Return to preview** to browse the sections without tracking.
 

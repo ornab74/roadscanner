@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
   <meta name="theme-color" content="#0c171f">
   <title>Route planner &amp; scene scanner · QRoadScan</title>
   <link rel="stylesheet" href="/leaflet.css">
@@ -17,7 +17,7 @@
     <aside class="planner-panel" aria-label="Road scanner">
       <header class="planner-top">
         <div class="workspace-tabs" role="group" aria-label="Workspace">
-          <button id="toggleMap" aria-label="Hide map" title="Hide map" aria-expanded="true" aria-controls="mapWorkspace"><i data-icon="collapse"></i></button>
+          <button id="toggleMap" aria-label="Hide map" title="Hide map" aria-expanded="true" aria-controls="mapWorkspace"><i data-icon="collapse"></i><span>Form</span></button>
           <button id="routeTab" aria-pressed="true"><i data-icon="route"></i>Route</button>
           <button id="sceneTab" aria-pressed="false"><i data-icon="scan"></i>Scene scan</button>
           <button id="reportsTab" aria-pressed="false"><i data-icon="history"></i>History</button>
@@ -117,6 +117,7 @@
               <div class="observations">
                 <div class="row-title">
                   <h2 id="observationTitle">Quick add</h2>
+                  <button type="button" class="link-button" id="moreConditions" aria-haspopup="dialog" aria-controls="conditionsDialog"><i data-icon="plus"></i>More</button>
                   <button type="button" class="link-button" id="resetObservations">Clear</button>
                 </div>
                 <div class="observation-options" role="group" aria-labelledby="observationTitle">
@@ -144,6 +145,7 @@
           </fieldset>
           <div class="scan-action">
             <button class="primary-action" id="analyzeRoute" aria-describedby="allowance routeDisclosure" disabled><i data-icon="route"></i><span id="actionLabel">Plan route</span><span class="cost">1 scan</span></button>
+            <button type="button" id="reviewInputs" aria-label="Review inputs" aria-haspopup="dialog" aria-controls="inputDialog" title="Review inputs without using a scan" disabled><i data-icon="check-list"></i><span>Review</span></button>
           </div>
           <div class="journey-submit">
             <button id="endPending" hidden>Stop checking and view history</button>
@@ -196,6 +198,11 @@
             </button>
             <div id="routeSummary"></div>
             <div id="sceneReview" hidden></div>
+            <button type="button" id="draftLink" hidden>
+              <i data-icon="route"></i>
+              <span><strong></strong><small></small></span>
+              <i data-icon="arrow"></i>
+            </button>
             <section id="truckRouteReview" class="truck-route-review" hidden></section>
             <div id="routeDetails">
               <p class="safety">Unverified proposal. Check signs, actual conditions, street access and entrances before travel.</p>
@@ -299,15 +306,73 @@
 <div class="journey-heading">
 <div><span class="planner-kicker">YOUR JOURNEY</span><strong id="gpsArrival">—</strong><small>Arrival at current pace</small></div>
 <div class="nav-speed"><strong id="gpsSpeed">—</strong><small>GPS speed</small></div></div>
+<div id="walkthrough">
+  <button id="playPreview" type="button" aria-label="Play route preview" title="Play route preview"><i data-icon="play"></i><span>Play</span></button>
+  <input type="range" id="previewPosition" min="0" max="100" step="0.1" value="0" aria-label="Position along the route preview">
+  <span id="previewPercent" aria-hidden="true">0%</span>
+</div>
 <div class="journey-metrics"><span><span id="gpsDistanceLabel">Remaining</span> <strong id="gpsRemaining">—</strong></span><span><span id="gpsDurationLabel">Travel time</span> <strong id="gpsDuration">—</strong></span><span id="gpsSection">No active route</span></div>
 <progress aria-label="Route progress" id="gpsProgress" max="100" value="0"></progress>
 <div class="journey-actions">
 <button class="nav-risk" id="gpsRisk" title="Inspect current section caution" type="button">Caution —</button>
+<button id="followPreview" type="button" aria-pressed="false" aria-label="Follow the route preview" title="Zoom in and follow the preview">Follow</button>
 <button id="gpsRecenter" type="button">Recenter</button>
 <button id="gpsOverview" type="button">Overview</button></div>
-<p class="nav-note">Unverified route · Follow posted signs</p></section>
+<p class="nav-note"><span>Unverified route · Follow posted signs</span><span>Preview only · GPS off</span></p></section>
     </section>
   </div>
+  <dialog class="planner-dialog" id="draftDialog" aria-labelledby="draftTitle" aria-describedby="draftPrompt">
+    <form method="dialog" class="dialog-head">
+      <h2 id="draftTitle"></h2>
+      <button autofocus aria-label="Cancel and stay on this report"><i data-icon="close"></i></button>
+    </form>
+    <div class="check-scroll">
+      <p id="draftPrompt"></p>
+      <div class="draft-places">
+        <p><span class="letter">A</span><strong id="draftStart"></strong></p>
+        <p><span class="letter end">B</span><strong id="draftEnd"></strong></p>
+      </div>
+      <p id="draftUndo" class="subtle"></p>
+      <button type="button" class="primary-action" id="usePlaces"><i data-icon="plus"></i><span></span></button>
+      <button type="button" id="openExisting"><i data-icon="back"></i><span></span></button>
+    </div>
+  </dialog>
+  <dialog class="planner-dialog" id="conditionsDialog" aria-labelledby="conditionsTitle">
+    <form method="dialog" class="dialog-head">
+      <h2 id="conditionsTitle">Road conditions</h2>
+      <button autofocus aria-label="Cancel condition changes"><i data-icon="close"></i></button>
+    </form>
+    <div class="check-scroll">
+      <p class="subtle">Choose only what you observed. Leave unknowns blank.</p>
+      <div id="conditionGroups"></div>
+    </div>
+    <div class="check-footer">
+      <p class="subtle" id="conditionNote" role="status"></p>
+      <button type="button" class="primary-action" id="applyConditions"><i data-icon="check"></i>Apply to scene</button>
+    </div>
+  </dialog>
+  <dialog class="planner-dialog" id="inputDialog" aria-labelledby="inputTitle" aria-describedby="inputState">
+    <form method="dialog" class="dialog-head">
+      <h2 id="inputTitle">Review inputs</h2>
+      <button autofocus aria-label="Close input review"><i data-icon="close"></i></button>
+    </form>
+    <div class="check-scroll">
+      <p id="inputState"><i data-icon="check"></i><span></span></p>
+      <div id="inputSummary"></div>
+      <template id="inputRow">
+        <button type="button" class="check-row">
+          <span class="check-icon"><i data-icon="options"></i></span>
+          <span class="check-content"><small></small><strong></strong><span></span></span>
+          <i data-icon="pencil"></i>
+        </button>
+      </template>
+      <p class="subtle" id="inputAllowance"></p>
+    </div>
+    <div class="check-footer">
+      <p class="subtle" id="inputPrivacy"></p>
+      <button type="button" class="primary-action" id="inputAction"><i data-icon="arrow"></i><span></span><span class="cost">1 scan</span></button>
+    </div>
+  </dialog>
   <dialog class="planner-dialog" id="imageDialog" aria-labelledby="imageHeading">
     <form method="dialog" class="dialog-head">
       <h2 id="imageHeading" aria-live="polite">Image preview</h2>

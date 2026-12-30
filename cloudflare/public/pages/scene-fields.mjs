@@ -12,6 +12,93 @@ export function observationChange(text, choice, separator = ', ') {
   return {selected:false,value:hasObservation(text) ? text + separator + choice : choice};
 }
 
+const groups = {
+  weather:{title:'Weather',choices:['Rain','Fog','Snow','High wind','Hail','Sleet']},
+  traffic:{title:'Traffic',single:true,choices:['Light','Moderate','Heavy','Stop and go']},
+  road_type:{title:'Road type',single:true,choices:['City street','Highway','Rural road','Unpaved','Parking area','Ramp']},
+  obstacles:{title:'Obstacles',choices:['Roadwork','Debris','Potholes','Standing water','Ice','Lane closure','Stopped vehicle','Animals']}
+};
+
+export function conditionChange(key,text,choice) {
+  const group = groups[key];
+  if (!group.choices.includes(choice)) throw Error('Unknown condition.');
+  if (!group.single) return observationChange(text,choice,key === 'obstacles' ? '\n' : ', ');
+  const known = group.choices.find(option => option.toLowerCase() === text.trim().toLowerCase());
+  if (hasObservation(text) && !known) return {selected:false,conflict:true,value:text};
+  return {selected:known === choice,value:known === choice ? '' : choice};
+}
+
+function conditionPicker({read,apply}) {
+  const dialog = byId('conditionsDialog'), host = byId('conditionGroups');
+  const note = byId('conditionNote'), save = byId('applyConditions');
+  function open() {
+    const before = read(), pending = {...before};
+    host.replaceChildren();
+    function changed() {
+      const count = Object.keys(groups).filter(id => before[id] !== pending[id]).length;
+      save.disabled = !count;
+      note.textContent = count ? count+(count === 1 ? ' field changed' : ' fields changed')+' · No scan used' : 'No changes yet';
+    }
+    for (const [id,group] of Object.entries(groups)) {
+      const row = document.createElement('section');
+      row.dataset.group = id;
+      const title = document.createElement('h3'), hint = document.createElement('span');
+      title.textContent = group.title;
+      hint.textContent = group.single ? 'Choose one' : 'Choose any';
+      title.append(hint);
+      const grid = document.createElement('div'), custom = document.createElement('p');
+      grid.setAttribute('role','group');
+      grid.setAttribute('aria-label',group.title);
+      custom.className = 'subtle';
+      row.append(title,grid,custom);
+      host.append(row);
+      const buttons = group.choices.map(choice => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = button.value = choice;
+        grid.append(button);
+        return button;
+      });
+      function render() {
+        for (const button of buttons) {
+          const {value,selected,conflict} = conditionChange(id,pending[id],button.value);
+          button.setAttribute('aria-pressed',String(selected));
+          button.disabled = !!conflict;
+          button.onclick = () => {
+            if (value.length > byId(id).maxLength) {
+              note.textContent = 'Shorten the '+group.title.toLowerCase()+' field before adding more.';
+              return;
+            }
+            pending[id] = value;
+            render();
+            changed();
+          };
+        }
+        custom.hidden = !buttons.every(button => button.disabled);
+        if (!custom.hidden) {
+          hint.textContent = 'Custom entry';
+          custom.textContent = '“'+pending[id]+'” is preserved. Edit it in the scene form.';
+        }
+      }
+      render();
+    }
+    save.onclick = () => {
+      dialog.close();
+      apply(pending);
+    };
+    changed();
+    dialog.showModal();
+    dialog.querySelector('.check-scroll').scrollTop = 0;
+  }
+  byId('moreConditions').onclick = open;
+  dialog.onclose = () => {
+    if (dialog.open) return;
+    save.onclick = null;
+    host.replaceChildren();
+  };
+  return () => dialog.close();
+}
+
 export function sceneFields({onEdit,notify}) {
   const host = byId('sceneForm');
   const choices = Array.from(host.querySelectorAll('[data-observation]'));
@@ -71,6 +158,7 @@ export function sceneFields({onEdit,notify}) {
     }
     onEdit();
   };
+  const close = conditionPicker({read,apply(fields) {write(fields);onEdit();}});
   refresh();
-  return {read,write,get undo(){return previous;}};
+  return {read,write,close,get undo(){return previous;}};
 }

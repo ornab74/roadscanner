@@ -1,6 +1,59 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {distance,prepareRoute,progress,distanceText,timeText,maneuverKind,speedText,accuracyText} from '../cloudflare/public/pages/route-progress.mjs';
+import {positionAt,previewAdvance} from '../cloudflare/public/pages/route-walkthrough.mjs';
+import {followingStep} from '../cloudflare/public/pages/route-cues.mjs';
+
+test('following cue gives the length between turns, independent of the current countdown',()=>{
+ const r=prepareRoute([
+  {geometry:{coordinates:[[0,0],[0,.005]]}},
+  {geometry:{coordinates:[[0,.005],[0,.006]]}},
+  {geometry:{coordinates:[[0,.006],[.002,.006]]},instruction:'Turn right'}
+ ]);
+ const cue=followingStep(r,0);
+ assert.ok(cue.gap>111 && cue.gap<112);
+ assert.equal(cue.instruction,'Turn right');
+ assert.equal(followingStep(r,1),null);
+ assert.equal(followingStep(r,2),null);
+});
+
+test('walkthrough follows the ordered route at crossings, repeated vertices and an exact turn',()=>{
+ const route=prepareRoute([
+  {geometry:{coordinates:[[0,0],[0,0],[.001,0]]}},
+  {geometry:{coordinates:[[.001,0],[0,0]]}},
+  {geometry:{coordinates:[[0,0],[0,.001]]}}
+ ]);
+ const start=positionAt(route,-1);
+ assert.deepEqual(start.point,[0,0]);
+ assert.equal(start.heading,90);
+ const turn=positionAt(route,route.sections[0].end);
+ assert.equal(turn.index,1);
+ assert.equal(turn.heading,270);
+ assert.deepEqual(turn.point,[.001,0]);
+ const back=positionAt(route,route.sections[1].end);
+ assert.equal(back.index,2);
+ assert.equal(back.heading,0);
+ assert.deepEqual(back.point,start.point);
+ const end=positionAt(route,route.total+100);
+ assert.equal(end.remaining,0);
+ assert.deepEqual(end.point,route.destination);
+ assert.equal(positionAt(route,NaN),null);
+ assert.equal(positionAt(prepareRoute([]),0),null);
+});
+
+test('walkthrough spends time on a short connector and stops exactly at the end',()=>{
+ const route=prepareRoute([
+  {geometry:{coordinates:[[0,0],[0,.00001]]}},
+  {geometry:{coordinates:[[0,.00001],[0,.08]]}}
+ ]);
+ const turn=route.sections[0].end;
+ assert.equal(previewAdvance(route,0,2),turn/2);
+ assert.equal(previewAdvance(route,0,50),turn);
+ assert.ok(previewAdvance(route,turn,6)>route.total*.49);
+ assert.equal(previewAdvance(route,turn,20),route.total);
+ assert.equal(previewAdvance(route,route.total,2),route.total);
+ assert.equal(previewAdvance(route,turn,NaN),turn);
+});
 test('unit changes convert the same fix and keep useful precision near a turn',()=>{
  assert.equal(distanceText(1609.344,'metric'),'1.6 km');
  assert.equal(distanceText(230,'metric'),'230 m');

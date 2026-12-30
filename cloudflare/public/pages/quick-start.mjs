@@ -11,10 +11,10 @@ const steps = [
   },
   {
     title:'Check the details',
-    body:'Drag the pins to the actual entrances. For a route, open Vehicle & notes to choose a garage profile or describe access needs.',
+    body:'Drag pins to the actual entrances. Choose Review to check your inputs and edit any row before spending a scan.',
     tips:[
-      'Use Entrances & images to inspect a driveway or add up to two images. OpenAI receives the route, notes and imagery.',
-      'For a scene, add at least one observation. Leave anything you don’t know blank. The selected model receives your location and observations.'
+      'For a route, check Vehicle & notes and attach up to two images under Entrances & images. OpenAI receives the route, notes and imagery.',
+      'For a scene, add at least one observation. More opens all condition choices. The selected model receives your location, destination and observations.'
     ]
   },
   {
@@ -28,7 +28,7 @@ const steps = [
   },
   {
     title:'Preview before traveling',
-    body:'Open guidance on a matched route to step through the proposal without sharing your current location.',
+    body:'Open Guidance on a matched route. Press Play to preview it or drag the slider to a turn. Follow zooms in. GPS stays off during preview.',
     tips:[
       'Choose miles or kilometers in Guidance settings. Start guidance requests GPS access. Keep the planner visible. Turn cues pause if the signal is weak or you leave the route.',
       'Check the proposed turns, restrictions and access yourself. Follow posted signs. Stop somewhere safe before using the controls.'

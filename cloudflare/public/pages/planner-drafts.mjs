@@ -20,6 +20,34 @@ function pointValue(point) {
   return {point:{latitude,longitude},label:latitude.toFixed(6)+', '+longitude.toFixed(6)};
 }
 
+export function sectionStart(result,index) {
+  const section = result?.segments?.[index];
+  if (result?.status !== 'proposal' || result.geometry_alignment?.status !== 'matched' ||
+      section?.geometry_provenance !== 'IMPORTED') return null;
+  const [longitude,latitude] = section.geometry?.coordinates?.[0] ?? [];
+  const start = pointValue({latitude,longitude});
+  return start.point ? start : null;
+}
+
+// Only carry the places. Observations, images, prior results and route notes
+// have a different meaning in the other editor and require a new decision.
+export function linkedDraft({mode,points,fields,result,index,vehicle},defaults) {
+  const scene = mode === 'scene';
+  const start = scene ? points[0] : sectionStart(result,index);
+  if (!start?.point) return null;
+  const draft = blankDraft(scene ? 'route' : 'scene',defaults,structuredClone([start,points[1]]));
+  draft.fields.routeVehicle = '';
+  if (scene) {
+    const walking = fields.sceneVehicle === 'Pedestrian';
+    draft.fields.travelMode = walking ? 'walking' : 'driving';
+    if (!walking && vehicle?.kind === fields.sceneVehicle.toLowerCase()) draft.fields.routeVehicle = vehicle.id;
+  } else {
+    draft.fields.sceneVehicle = fields.travelMode === 'walking' ? 'Pedestrian' :
+      ({car:'Car',motorcycle:'Motorcycle',truck:'Truck'})[vehicle?.kind] ?? 'Car';
+  }
+  return draft;
+}
+
 // Construct a fresh editor for a saved report. No unsaved notes, images, or
 // active garage vehicle are ever inherited from an unrelated draft.
 export function reportDraft(row,result,defaults,available) {

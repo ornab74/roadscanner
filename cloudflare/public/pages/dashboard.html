@@ -3,14 +3,14 @@
 <html data-page="dashboard" lang="en">
 <head>
 <meta charset="utf-8"/>
-<meta content="width=device-width,initial-scale=1,viewport-fit=cover" name="viewport"/>
+<meta content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content" name="viewport"/>
 <meta content="#0c171f" name="theme-color"/>
 <title>Route planner &amp; scene scanner · QRoadScan</title>
 <link crossorigin="anonymous" href="/leaflet.css" integrity="sha384-Eg+NzzpxiHf8n8FR0ootH/p/s0a33ljAFe4AqhcVbsQfR/WmVsHNIR1Uh37E0omq" rel="stylesheet"/>
 <link href="/site.webmanifest" rel="manifest"/>
 <link href="/images/qrs-192.png" rel="apple-touch-icon"/>
 <link href="/images/roadmark.svg" rel="icon"/>
-<link crossorigin="anonymous" href="/pages/quick-start.css" integrity="sha384-Bhk8y9FCDt3/v5U9vxGtTPUOjwpNIx+BH5cqC46q8RHQWyj7DQMhBZFLlLZ6y2z7" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/planner.css" integrity="sha384-oBQJEjQDElHbyJaX6QlHINMmV1wiT5OeCFgWKRtStaPIwD6Lf4nPzEpBDBybqzN0" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/shared.css" integrity="sha384-cuBIoilm5/2U4pKjSuEDtV41ktrd6PvY8TxN1IsrD0dlcD7wXOLXF9g5pY3zMai4" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/account-navigation.css" integrity="sha384-nD0ETemqyG9lxfefXtxJLdtJ+SB8/XneYumGk6KvjZE5oEXbiFRSaCuMMvTvs9Nm" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/vehicle-marker.css" integrity="sha384-Wd/mmQ/w9b4ctmic88SRFkVHrZuYMimArWzoQV8Lk24nSog6cQVZzeTaR8hqfZwz" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/common.mjs" integrity="sha384-NGiesPGsQjZapwSfAljxKV9EjEKSkJo4p0+AsPkW9EJ80QrvGD8IfIPb+AF69Qp3" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/gps-guidance.mjs" integrity="sha384-zOM1u9lVXe1nousX7wwW23Jl2dgsauqdfoNMq/vf4ytDAe5YlamkCFNbsaTfcNjz" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/live-navigation.mjs" integrity="sha384-k6Wz6AwT0H0VBLg2KJmWmiHZFY8JKiLbv4vXPpCzh+X2ilgIVN0l4QTmEqIsLkIe" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/map-radar.mjs" integrity="sha384-lKnpFjRAj1OkuWKvMA0qchBoT646Cj4UWJ3m/aduZTtbjWhGTH/shpdn+wna6C3q" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/nav-collapse.mjs" integrity="sha384-1H3X2wZdnfa+QXl+ehC4INGc/GEm/VbWcC1hJiFrX7XyB0gOm9JcNZYRIQx/ktcY" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/navigation-display.mjs" integrity="sha384-iUgl0/oErhQB00jKP9BsSXKTF/dkGBvpMYMqDi/TG3+nUoY3idSwTy6SU4jBNCIX" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/navigation-voice.mjs" integrity="sha384-4jdhLd6kA4L1axb2Jrb1XxJlwjATSCOCLVak73YS6fFk4iBMrA8eL5ApZNH3DS09" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/navigation-weather.mjs" integrity="sha384-lFxQbxjppkBsh3saN8Q9FYorZ9EV8GjpXU+2jbXL+4hK6tJASBMdXh0QvzaZ6dpB" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/naza-state.mjs" integrity="sha384-Ll9nzp15DaDKaz/gG2BYrCS1WHucvX4VlHuJ2jB0Cpf15fjnadykM1uz8umHkm8s" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-data.mjs" integrity="sha384-laq/f4mPg8oF9h0GrNYH3dzIAPuXXAeQPQfryQDvoukjE9tLQ4TLGRca3qL/maVD" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-drafts.mjs" integrity="sha384-WtItS6Zmg+Myxsmm1jrcKQ71Ug5CqDxEc2+VDrySmWHtAcfsFd0XAt7Cei4tU9g3" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-history.mjs" integrity="sha384-Xv1WGUxjmM37Hbsbaq/1v+529pWLYXwlS0Pnn2XRgabpf9uQ+uUw95z4rYb590i0" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-images.mjs" integrity="sha384-vtWDeTUhz+skO1cuC7A2ezbQ1hf3yk/hv7pylln2jS5OQG5Az+DUTrrunN2lIYc/" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-map.mjs" integrity="sha384-DgcrGP4efXzhg9NvIwNprZF4+ZQt6pEnkuaz13BStyVgy1PcX2cDfs5XQ/dFfkaZ" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-review.mjs" integrity="sha384-KzTYmFZkWdzerINW3vhNCSZsfOeyRLDxKAEnR9urnn2E12tzj/PWitSDG/5moeP0" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-sections.mjs" integrity="sha384-CXw3/sYk+ynr2/0JeDzCXhjk62CmRwdwKnuVOZa5opemN42UjARg4UJa7tc5Taai" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-units.mjs" integrity="sha384-stMjBtHwNeD29OYttx1PmKEBB/a1E9G6FwsWRpcOmSWzcU4UB+Tq6KG53K+Hx15N" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner.mjs" integrity="sha384-YlgHjf+9MCJcdIi7eZNqDluWrqdxKrkFjVu3HAkD5K6SNLG0I71aveSgKrFn1roF" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/quantum-ribbon.mjs" integrity="sha384-NV7huQ8PYSiq8cm7jJu7hgJATuSLZUtRnVe+VvDVtQKAzLkSf9/vBs/xdECDN+Zg" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/quick-start.mjs" integrity="sha384-Qcvo+WCpmALhDwezuRZn5jkEMoPxpsU7WvOUOx/nHpPrIWBdm9TwMzWBL1YZscnT" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/route-comparison.mjs" integrity="sha384-Gi8FYm2RP6mdpqxR8QfDhWQCIzMm18sKy99Lmk3W26gRs11kPNGKxa2c5FNMWOYa" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/route-progress.mjs" integrity="sha384-5U8sAqTKkmJLo4BbnFCZkvxwoDiIoihuJXYnY2Jr48WhwNLql+RZp2H4MYkH4LCq" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/scene-fields.mjs" integrity="sha384-kSJtPpbnIPePREcQiwdziOxjy4jut55fbtinMvxXqSKpHmhHwFSGMEN4H+ci5fId" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/vehicle-guidance.mjs" integrity="sha384-zEjVv7t+i/My2FzRJ/lOHd9aFCZCBQCiWUsgUHiHwpayw6ukOvIy+Posvk8j/xhY" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/vehicle-marker.mjs" integrity="sha384-9vNExSk55g1YxvJ7ZJ4UDM4jqkXaE0NdM999Mn978NbKLc5S/YcCzEPjoUkfnM0C" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/voice-guidance.mjs" integrity="sha384-UkmF9bzfbh1W81c2Rlwxr+InqLtVDOnLOBMgxmtjvKa3zCtlyDRF47a8yuRJQ7Ly" rel="modulepreload"/></head>
+<link crossorigin="anonymous" href="/pages/quick-start.css" integrity="sha384-Bhk8y9FCDt3/v5U9vxGtTPUOjwpNIx+BH5cqC46q8RHQWyj7DQMhBZFLlLZ6y2z7" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/planner.css" integrity="sha384-8SytsKgJ9TrdEC6ZaK9oHr3YNwAYnjfbR9Sw2mjOt/NL8iL2UHSTl0lofALzHf7z" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/shared.css" integrity="sha384-cuBIoilm5/2U4pKjSuEDtV41ktrd6PvY8TxN1IsrD0dlcD7wXOLXF9g5pY3zMai4" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/account-navigation.css" integrity="sha384-nD0ETemqyG9lxfefXtxJLdtJ+SB8/XneYumGk6KvjZE5oEXbiFRSaCuMMvTvs9Nm" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/vehicle-marker.css" integrity="sha384-Wd/mmQ/w9b4ctmic88SRFkVHrZuYMimArWzoQV8Lk24nSog6cQVZzeTaR8hqfZwz" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/common.mjs" integrity="sha384-NGiesPGsQjZapwSfAljxKV9EjEKSkJo4p0+AsPkW9EJ80QrvGD8IfIPb+AF69Qp3" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/gps-guidance.mjs" integrity="sha384-/5zF/9WsNsPQL+gpgcYaXUnaLI5MF0ecRYSOEWNx7z+2gyYeoXP1UVQ9kn99yP0U" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/live-navigation.mjs" integrity="sha384-k6Wz6AwT0H0VBLg2KJmWmiHZFY8JKiLbv4vXPpCzh+X2ilgIVN0l4QTmEqIsLkIe" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/map-radar.mjs" integrity="sha384-lKnpFjRAj1OkuWKvMA0qchBoT646Cj4UWJ3m/aduZTtbjWhGTH/shpdn+wna6C3q" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/nav-collapse.mjs" integrity="sha384-1H3X2wZdnfa+QXl+ehC4INGc/GEm/VbWcC1hJiFrX7XyB0gOm9JcNZYRIQx/ktcY" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/navigation-display.mjs" integrity="sha384-iUgl0/oErhQB00jKP9BsSXKTF/dkGBvpMYMqDi/TG3+nUoY3idSwTy6SU4jBNCIX" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/navigation-voice.mjs" integrity="sha384-4jdhLd6kA4L1axb2Jrb1XxJlwjATSCOCLVak73YS6fFk4iBMrA8eL5ApZNH3DS09" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/navigation-weather.mjs" integrity="sha384-lFxQbxjppkBsh3saN8Q9FYorZ9EV8GjpXU+2jbXL+4hK6tJASBMdXh0QvzaZ6dpB" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/naza-state.mjs" integrity="sha384-Ll9nzp15DaDKaz/gG2BYrCS1WHucvX4VlHuJ2jB0Cpf15fjnadykM1uz8umHkm8s" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-data.mjs" integrity="sha384-laq/f4mPg8oF9h0GrNYH3dzIAPuXXAeQPQfryQDvoukjE9tLQ4TLGRca3qL/maVD" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-drafts.mjs" integrity="sha384-tjUeXZq4ju4gu2aVkwKNHWzfCfBImk5ZU9SWjUkY3Fuivpeuc41nulmlSQOQYjIz" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-history.mjs" integrity="sha384-Xv1WGUxjmM37Hbsbaq/1v+529pWLYXwlS0Pnn2XRgabpf9uQ+uUw95z4rYb590i0" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-images.mjs" integrity="sha384-vtWDeTUhz+skO1cuC7A2ezbQ1hf3yk/hv7pylln2jS5OQG5Az+DUTrrunN2lIYc/" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-inputs.mjs" integrity="sha384-PqRDcgXTX2Cx4TKA3anQs8Gmn7BoAjdTVHEkc1NB6nIRFg1LhsvxWD1pZ1atxnuJ" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-map.mjs" integrity="sha384-f1k4h3n4qVJcjYLv4NVF3CCb2t9cyotcglgvQFIzh7GvksgYx4RLrX428XeVN7nF" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-review.mjs" integrity="sha384-a191mf3+YHzYsSTrOuSTv0IkO+7qnoumOVMA0bF9r1mVMtIdN0zuBbgHiEnwfVqr" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-sections.mjs" integrity="sha384-CXw3/sYk+ynr2/0JeDzCXhjk62CmRwdwKnuVOZa5opemN42UjARg4UJa7tc5Taai" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-units.mjs" integrity="sha384-stMjBtHwNeD29OYttx1PmKEBB/a1E9G6FwsWRpcOmSWzcU4UB+Tq6KG53K+Hx15N" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner.mjs" integrity="sha384-YVp0CbajwE0o2jeHTrtp/I9kHj92tN9wR8/5TjGKNsDoF3mCy4EYiDQs4fVyGiZW" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/quantum-ribbon.mjs" integrity="sha384-NV7huQ8PYSiq8cm7jJu7hgJATuSLZUtRnVe+VvDVtQKAzLkSf9/vBs/xdECDN+Zg" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/quick-start.mjs" integrity="sha384-4mA4uTKNRFsjeCswXjjAcC8aqiRD2bqf73bxL440N7tTxj1rpJ6qb8251gAzMlk2" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/route-comparison.mjs" integrity="sha384-Gi8FYm2RP6mdpqxR8QfDhWQCIzMm18sKy99Lmk3W26gRs11kPNGKxa2c5FNMWOYa" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/route-cues.mjs" integrity="sha384-H24Tjm7PXPnPt9TMoIpAsMk7VFfQ9o+ywSR0psILOceCFg9gQiabHW8cZ1eJ0Vjq" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/route-progress.mjs" integrity="sha384-5U8sAqTKkmJLo4BbnFCZkvxwoDiIoihuJXYnY2Jr48WhwNLql+RZp2H4MYkH4LCq" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/route-walkthrough.mjs" integrity="sha384-l+/pphOQrbO4PlfA5uFbdVdokeQT6PnJMtNGJhPYFqcs03LJdxNTmD4vYFCtnoiu" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/scene-fields.mjs" integrity="sha384-8eX92spnO8XSi0Y8J51JrkimuNauRjOPTVlcxYjHPepTqOgS0gabbkaizyG+q9Lk" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/vehicle-guidance.mjs" integrity="sha384-zEjVv7t+i/My2FzRJ/lOHd9aFCZCBQCiWUsgUHiHwpayw6ukOvIy+Posvk8j/xhY" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/vehicle-marker.mjs" integrity="sha384-9vNExSk55g1YxvJ7ZJ4UDM4jqkXaE0NdM999Mn978NbKLc5S/YcCzEPjoUkfnM0C" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/voice-guidance.mjs" integrity="sha384-UkmF9bzfbh1W81c2Rlwxr+InqLtVDOnLOBMgxmtjvKa3zCtlyDRF47a8yuRJQ7Ly" rel="modulepreload"/></head>
 <body>
 <nav aria-label="Account navigation" class="sidebar account-navigation">
 <a aria-label="QRoadScan home" class="navbar-brand" href="/home"><img alt="" height="32" src="/images/roadmark.svg" width="32"/>QRoadScan</a>
@@ -28,7 +28,7 @@
 <aside aria-label="Road scanner" class="planner-panel">
 <header class="planner-top">
 <div aria-label="Workspace" class="workspace-tabs" role="group">
-<button aria-controls="mapWorkspace" aria-expanded="true" aria-label="Hide map" id="toggleMap" title="Hide map"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#collapse"></use></svg></button>
+<button aria-controls="mapWorkspace" aria-expanded="true" aria-label="Hide map" id="toggleMap" title="Hide map"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#collapse"></use></svg><span>Form</span></button>
 <button aria-pressed="true" id="routeTab"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#route"></use></svg>Route</button>
 <button aria-pressed="false" id="sceneTab"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#scan"></use></svg>Scene scan</button>
 <button aria-pressed="false" id="reportsTab"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#history"></use></svg>History</button>
@@ -128,6 +128,7 @@
 <div class="observations">
 <div class="row-title">
 <h2 id="observationTitle">Quick add</h2>
+<button aria-controls="conditionsDialog" aria-haspopup="dialog" class="link-button" id="moreConditions" type="button"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#plus"></use></svg>More</button>
 <button class="link-button" id="resetObservations" type="button">Clear</button>
 </div>
 <div aria-labelledby="observationTitle" class="observation-options" role="group">
@@ -155,6 +156,7 @@
 </fieldset>
 <div class="scan-action">
 <button aria-describedby="allowance routeDisclosure" class="primary-action" disabled="" id="analyzeRoute"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#route"></use></svg><span id="actionLabel">Plan route</span><span class="cost">1 scan</span></button>
+<button aria-controls="inputDialog" aria-haspopup="dialog" aria-label="Review inputs" disabled="" id="reviewInputs" title="Review inputs without using a scan" type="button"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#check-list"></use></svg><span>Review</span></button>
 </div>
 <div class="journey-submit">
 <button hidden="" id="endPending">Stop checking and view history</button>
@@ -206,6 +208,11 @@
 </button>
 <div id="routeSummary"></div>
 <div hidden="" id="sceneReview"></div>
+<button hidden="" id="draftLink" type="button">
+<svg aria-hidden="true" class="icon"><use href="/images/tools.svg#route"></use></svg>
+<span><strong></strong><small></small></span>
+<svg aria-hidden="true" class="icon"><use href="/images/tools.svg#arrow"></use></svg>
+</button>
 <section class="truck-route-review" hidden="" id="truckRouteReview"></section>
 <div id="routeDetails">
 <p class="safety">Unverified proposal. Check signs, actual conditions, street access and entrances before travel.</p>
@@ -309,15 +316,73 @@
 <div class="journey-heading">
 <div><span class="planner-kicker">YOUR JOURNEY</span><strong id="gpsArrival">—</strong><small>Arrival at current pace</small></div>
 <div class="nav-speed"><strong id="gpsSpeed">—</strong><small>GPS speed</small></div></div>
+<div id="walkthrough">
+<button aria-label="Play route preview" id="playPreview" title="Play route preview" type="button"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#play"></use></svg><span>Play</span></button>
+<input aria-label="Position along the route preview" id="previewPosition" max="100" min="0" step="0.1" type="range" value="0"/>
+<span aria-hidden="true" id="previewPercent">0%</span>
+</div>
 <div class="journey-metrics"><span><span id="gpsDistanceLabel">Remaining</span> <strong id="gpsRemaining">—</strong></span><span><span id="gpsDurationLabel">Travel time</span> <strong id="gpsDuration">—</strong></span><span id="gpsSection">No active route</span></div>
 <progress aria-label="Route progress" id="gpsProgress" max="100" value="0"></progress>
 <div class="journey-actions">
 <button class="nav-risk" id="gpsRisk" title="Inspect current section caution" type="button">Caution —</button>
+<button aria-label="Follow the route preview" aria-pressed="false" id="followPreview" title="Zoom in and follow the preview" type="button">Follow</button>
 <button id="gpsRecenter" type="button">Recenter</button>
 <button id="gpsOverview" type="button">Overview</button></div>
-<p class="nav-note">Unverified route · Follow posted signs</p></section>
+<p class="nav-note"><span>Unverified route · Follow posted signs</span><span>Preview only · GPS off</span></p></section>
 </section>
 </div>
+<dialog aria-describedby="draftPrompt" aria-labelledby="draftTitle" class="planner-dialog" id="draftDialog">
+<form class="dialog-head" method="dialog">
+<h2 id="draftTitle"></h2>
+<button aria-label="Cancel and stay on this report" autofocus=""><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#close"></use></svg></button>
+</form>
+<div class="check-scroll">
+<p id="draftPrompt"></p>
+<div class="draft-places">
+<p><span class="letter">A</span><strong id="draftStart"></strong></p>
+<p><span class="letter end">B</span><strong id="draftEnd"></strong></p>
+</div>
+<p class="subtle" id="draftUndo"></p>
+<button class="primary-action" id="usePlaces" type="button"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#plus"></use></svg><span></span></button>
+<button id="openExisting" type="button"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#back"></use></svg><span></span></button>
+</div>
+</dialog>
+<dialog aria-labelledby="conditionsTitle" class="planner-dialog" id="conditionsDialog">
+<form class="dialog-head" method="dialog">
+<h2 id="conditionsTitle">Road conditions</h2>
+<button aria-label="Cancel condition changes" autofocus=""><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#close"></use></svg></button>
+</form>
+<div class="check-scroll">
+<p class="subtle">Choose only what you observed. Leave unknowns blank.</p>
+<div id="conditionGroups"></div>
+</div>
+<div class="check-footer">
+<p class="subtle" id="conditionNote" role="status"></p>
+<button class="primary-action" id="applyConditions" type="button"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#check"></use></svg>Apply to scene</button>
+</div>
+</dialog>
+<dialog aria-describedby="inputState" aria-labelledby="inputTitle" class="planner-dialog" id="inputDialog">
+<form class="dialog-head" method="dialog">
+<h2 id="inputTitle">Review inputs</h2>
+<button aria-label="Close input review" autofocus=""><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#close"></use></svg></button>
+</form>
+<div class="check-scroll">
+<p id="inputState"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#check"></use></svg><span></span></p>
+<div id="inputSummary"></div>
+<template id="inputRow">
+<button class="check-row" type="button">
+<span class="check-icon"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#options"></use></svg></span>
+<span class="check-content"><small></small><strong></strong><span></span></span>
+<svg aria-hidden="true" class="icon"><use href="/images/tools.svg#pencil"></use></svg>
+</button>
+</template>
+<p class="subtle" id="inputAllowance"></p>
+</div>
+<div class="check-footer">
+<p class="subtle" id="inputPrivacy"></p>
+<button class="primary-action" id="inputAction" type="button"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#arrow"></use></svg><span></span><span class="cost">1 scan</span></button>
+</div>
+</dialog>
 <dialog aria-labelledby="imageHeading" class="planner-dialog" id="imageDialog">
 <form class="dialog-head" method="dialog">
 <h2 aria-live="polite" id="imageHeading">Image preview</h2>
@@ -408,5 +473,5 @@
 <div class="quick-start-actions">
 <button id="quickStartBack" type="button">Back</button>
 <button class="primary-action" id="quickStartNext" type="button">Next</button></div></div></dialog>
-<script crossorigin="anonymous" integrity="sha384-1H3X2wZdnfa+QXl+ehC4INGc/GEm/VbWcC1hJiFrX7XyB0gOm9JcNZYRIQx/ktcY" src="/pages/nav-collapse.mjs" type="module"></script><script crossorigin="anonymous" defer="True" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" src="/leaflet.js"></script><script crossorigin="anonymous" integrity="sha384-YlgHjf+9MCJcdIi7eZNqDluWrqdxKrkFjVu3HAkD5K6SNLG0I71aveSgKrFn1roF" src="/pages/planner.mjs" type="module"></script></body>
+<script crossorigin="anonymous" integrity="sha384-1H3X2wZdnfa+QXl+ehC4INGc/GEm/VbWcC1hJiFrX7XyB0gOm9JcNZYRIQx/ktcY" src="/pages/nav-collapse.mjs" type="module"></script><script crossorigin="anonymous" defer="True" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" src="/leaflet.js"></script><script crossorigin="anonymous" integrity="sha384-YVp0CbajwE0o2jeHTrtp/I9kHj92tN9wR8/5TjGKNsDoF3mCy4EYiDQs4fVyGiZW" src="/pages/planner.mjs" type="module"></script></body>
 </html>

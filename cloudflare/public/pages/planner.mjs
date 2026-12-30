@@ -10,14 +10,16 @@ import {plannerMap,readContextImage,fitView} from './planner-map.mjs';
 import {plannerReview} from './planner-review.mjs';
 import {sceneFields} from './scene-fields.mjs';
 import {parseCoordinates,scenePayload,notesForRequest,routeNotesText,hasObservation} from './planner-data.mjs';
-import {blankDraft,hasDraft,reportDraft} from './planner-drafts.mjs';
+import {blankDraft,hasDraft,reportDraft,linkedDraft} from './planner-drafts.mjs';
 import {reportHistory} from './planner-history.mjs';
 import {attachmentGallery,captureOutdated} from './planner-images.mjs';
 import {plannerUnits} from './planner-units.mjs';
+import {inputReview} from './planner-inputs.mjs';
 
 bindLogout();
 const panel = document.querySelector('.planner-panel');
 const main = document.querySelector('.planner-content');
+const singlePane = matchMedia('(max-width:479px) and (max-height:510px)');
 const start = {key:'start', field:byId('startPlace'), results:byId('startResults'), button:byId('findStart'), pin:byId('pickStart')};
 const end = {key:'destination', field:byId('endPlace'), results:byId('endResults'), button:byId('findEnd'), pin:byId('pickEnd')};
 const endpoints = [start,end];
@@ -57,9 +59,13 @@ function status(text = '', tone = 'info') {
 byId('dismissStatus').onclick = () => status();
 function showMap(visible = true) {
   main.classList.toggle('editor-expanded',!visible);
+  // Hide form controls only after the pane switch. Hiding a focused field
+  // from the resize media query alone can dismiss the software keyboard.
+  main.classList.toggle('map-only',visible && singlePane.matches);
   const toggle = byId('toggleMap');
+  toggle.querySelector('span').textContent = visible ? 'Back' : 'Map';
   toggle.setAttribute('aria-expanded',String(visible));
-  toggle.title = visible ? 'Hide map' : 'Show map';
+  toggle.title = visible ? (singlePane.matches ? 'Back to planner' : 'Hide map') : 'Show map';
   toggle.setAttribute('aria-label',toggle.title);
   if (!visible) {
     setPick(null);
@@ -67,6 +73,30 @@ function showMap(visible = true) {
   }
 }
 byId('toggleMap').onclick = () => showMap(main.classList.contains('editor-expanded'));
+// A phone with its keyboard open can report a landscape viewport narrower
+// than the map and address controls together. Restore the previous layout
+// when space returns, including a deliberately collapsed map.
+let previousMap = true;
+function switchPanes() {
+  if (!ready || isPlannerFullscreen()) return;
+  if (singlePane.matches) {
+    previousMap = !main.classList.contains('editor-expanded');
+    if (!pick) showMap(false);
+  } else if (!pick) showMap(previousMap);
+  revealField();
+}
+singlePane.addEventListener('change',switchPanes);
+let fieldFrame;
+function revealField() {
+  cancelAnimationFrame(fieldFrame);
+  const field = document.activeElement;
+  if (panel.contains(field) && field.matches('input,textarea,select')) {
+    fieldFrame = requestAnimationFrame(() => {
+      if (field === document.activeElement) field.scrollIntoView({block:'center'});
+    });
+  }
+}
+window.addEventListener('resize',() => {if (singlePane.matches) revealField();});
 function setPick(ep) {
   pick = ep;
   for (const point of endpoints) point.pin.setAttribute('aria-pressed',String(ep === point));
@@ -103,6 +133,7 @@ function updateControls() {
   for (const tab of tabs) byId(tab+'Tab').disabled = busy;
   byId('closeAnalysis').disabled = byId('reopenReview').disabled = busy;
   byId('showGuidance').disabled = busy;
+  byId('draftLink').disabled = busy;
   byId('refreshReports').disabled = busy;
   byId('savedReports').inert = busy;
   for (const id of ['resumeWorkspace','backToReports','newDraft','restoreDraft','forgetDraft']) byId(id).disabled = busy;
@@ -114,6 +145,8 @@ function updateControls() {
   const unavailable = isScene() ? !byId('sceneModel').value : config.routes_available === false;
   byId('analyzeRoute').disabled = !ready || !!task || (!pending && (balance < 1 || unavailable || config.work_paused));
   byId('analyzeRoute').setAttribute('aria-busy',String(task === 'scan'));
+  byId('reviewInputs').disabled = busy;
+  byId('reviewInputs').hidden = !!pending || task === 'scan';
   byId('actionLabel').textContent = task === 'scan' ? 'Analyzing…' : pending ? 'Check pending scan' : isScene() ? 'Scan scene' : 'Plan route';
   byId('analyzeRoute').querySelector('.cost').hidden = !!pending || task === 'scan';
   byId('compareRoutes').hidden = isScene() || !driving || !!pending;
@@ -126,6 +159,7 @@ function updateControls() {
     (free?.enabled ? free.browser_remaining+' free today · resets at midnight UTC. Shared limits apply. Failed free attempts count.' : balance+' scans available.')+
     (!isScene() && driving && balance < 4 ? ' Comparing routes requires four available scans.' : '');
   byId('modelName').textContent = !config.route_model || config.route_model === 'gpt-6-luna' ? 'GPT-6 Luna' : config.route_model;
+  inputs.refresh();
 }
 function cancelLookups() {
   locationGeneration++;
@@ -139,7 +173,7 @@ function cancelLookups() {
 }
 function begin(name, text) {
   task = name;
-  if (['capture','atlas','scan','compare','report'].includes(name)) showMap();
+  if (['capture','atlas','scan','compare','report'].includes(name)) showMap(!singlePane.matches);
   cancelLookups();
   updateControls();
   status(text,'busy');
@@ -167,7 +201,7 @@ function activeTab(tab, sync = true) {
 function showReview(focus = true) {
   if (isPlannerFullscreen() || pending || inHistory()) return;
   activeTab(mode);
-  showMap();
+  showMap(!singlePane.matches);
   byId('editor').hidden = byId('historyPanel').hidden = byId('reopenReview').hidden = true;
   byId('review').hidden = false;
   updateDraftControls();
@@ -314,6 +348,7 @@ function placePicked(latlng) {
   clearReview();
   setPoint(ep,{latitude:point.lat,longitude:point.lng});
   setPick(null);
+  if (singlePane.matches) showMap(false);
   status();
   ep.pin.focus({preventScroll:true});
   return true;
@@ -326,6 +361,7 @@ function pickCenter() {
 function cancelPick() {
   const ep = pick;
   setPick(null);
+  if (singlePane.matches) showMap(false);
   ep?.pin.focus({preventScroll:true});
 }
 byId('setCenter').onclick = pickCenter;
@@ -656,10 +692,23 @@ dialog.addEventListener('close',async () => {
 // Drafts live only in this page. Browsing saved reports must never overwrite
 // either editor, including its attachments, geocoding caveats and comparison.
 const readFields = () => Object.fromEntries(formFields.map(id => [id,byId(id).value]));
+const draftPoints = () => endpoints.map(ep => ({point:ep.point,label:ep.field.value,context:ep.context}));
+const selectedName = id => byId(id).selectedOptions[0]?.textContent ?? '';
+const inputs = inputReview(() => ({
+  mode,points:draftPoints(),observations:observations.read(),images:gallery.items,
+  fields:{...readFields(),modelName:selectedName('sceneModel'),objectiveName:selectedName('routeObjective'),vehicleName:selectedName('routeVehicle')}
+}));
+byId('reviewInputs').onclick = () => {
+  if (locked()) return;
+  cancelLookups();
+  setPick(null);
+  status();
+  inputs.open();
+};
 function rememberWorkspace() {
   drafts[mode] = {
     mode,fields:readFields(),observations:observations.read(),undo:observations.undo,
-    points:endpoints.map(ep => ({point:ep.point,label:ep.field.value,context:ep.context})),
+    points:draftPoints(),
     images:gallery.items,removed:gallery.removed,result:review.current,kind:review.kind,selected:review.selectedIndex,
     comparison:comparison.snapshot(),reviewing:!byId('review').hidden,
     open:[...byId('editor').querySelectorAll('details[open][id]')].map(item => item.id),
@@ -721,12 +770,16 @@ function renderWorkspace(draft,sync = true) {
   } else if (!draft.result) showReview(false);
   if (draft.center) map.setView(draft.center,draft.zoom,{animate:false});
   else if ((mode === 'scene' || !draft.result?.segments?.length) && (start.point || end.point)) fit();
-  showMap(!draft.hideMap);
+  showMap(!singlePane.matches && !draft.hideMap);
   updateControls();
   panel.scrollTop = draft.scroll ?? 0;
 }
 function showTab(tab,sync = true) {
   if (locked()) return;
+  if (singlePane.matches) showMap(false);
+  byId('draftDialog').close();
+  inputs.close();
+  observations.close();
   cancelLookups();
   status();
   setPick(null);
@@ -763,8 +816,52 @@ function showTab(tab,sync = true) {
   }
 }
 function rememberPrevious(draft,message) {
-  if (hasDraft(draft)) undo[mode] = {draft,message};
+  if (hasDraft(draft)) undo[draft.mode] = {draft,message};
 }
+const draftDialog = byId('draftDialog');
+function openLinkedDraft(draft) {
+  if (locked()) return;
+  draftDialog.close();
+  if (!savedReport) rememberWorkspace();
+  const scene = draft.mode === 'scene';
+  rememberPrevious(drafts[draft.mode],scene ? 'New scene at section '+(review.selectedIndex+1)+'.' : 'New route from scene.');
+  savedReport = null;
+  drafts[draft.mode] = null;
+  renderWorkspace(draft);
+  const message = scene ? 'Check the observation point and add current conditions.' :
+    end.point ? 'Check the places, travel mode and vehicle.' : 'Confirm the destination on the map and check the travel mode.';
+  status(message+' No scan used.');
+  start.field.focus({preventScroll:true});
+}
+byId('draftLink').onclick = () => {
+  if (locked() || isPlannerFullscreen() || !review.current) return;
+  const vehicle = isScene() ? vehicles.find(v => v.id === defaults.routeVehicle) : selectedVehicle();
+  const draft = linkedDraft({mode,fields:readFields(),points:draftPoints(),index:review.selectedIndex,
+    result:review.current,vehicle},defaults);
+  if (!draft) return;
+  const name = draft.mode;
+  if (!hasDraft(drafts[name])) return openLinkedDraft(draft);
+  byId('draftTitle').textContent = 'You have a '+name+' draft';
+  byId('draftPrompt').textContent = 'Use these places for a new '+name+'? No scan will be used.';
+  byId('draftStart').textContent = draft.points[0].label;
+  byId('draftEnd').textContent = draft.points[1].label || 'Destination to confirm';
+  byId('draftUndo').textContent = 'Undo restores your current '+name+' draft in this tab.'+
+    (undo[name] ? ' Starting a new draft replaces the previous undo.' : '');
+  byId('usePlaces').querySelector('span').textContent = 'Start new '+name;
+  byId('openExisting').querySelector('span').textContent = 'Open existing '+name+' draft';
+  byId('usePlaces').onclick = () => openLinkedDraft(draft);
+  byId('openExisting').onclick = () => {
+    showTab(name);
+    (byId('review').hidden ? start.field : byId('reviewHeading')).focus({preventScroll:true});
+  };
+  draftDialog.showModal();
+  draftDialog.querySelector('.check-scroll').scrollTop = 0;
+};
+draftDialog.onclose = () => {
+  if (draftDialog.open) return;
+  byId('usePlaces').onclick = byId('openExisting').onclick = null;
+  byId('draftStart').textContent = byId('draftEnd').textContent = '';
+};
 byId('newDraft').onclick = () => {
   if (locked()) return;
   rememberWorkspace();
@@ -848,6 +945,7 @@ function fullscreenChanged() {
   const full = isPlannerFullscreen();
   basemap.layers(false);
   if (full) {showMap();cancelLookups();setPick(null);status();}
+  else if (singlePane.matches) showMap(false);
   byId('exitMap').hidden = !full || gps.available;
   byId('fullscreen').hidden = full;
   main.classList.toggle('guiding',full && gps.available);

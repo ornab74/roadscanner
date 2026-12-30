@@ -1,4 +1,5 @@
 import {fitView} from './planner-map.mjs';
+import {sectionStart} from './planner-drafts.mjs';
 import {byId} from './common.mjs';
 import {caution, coverageText} from './planner-data.mjs';
 import {timeText} from './route-progress.mjs';
@@ -88,9 +89,18 @@ export function plannerReview({map,layer,placePicked,showReview,showMap,units}) 
   const renderer = L.svg({padding:.5});
   const quantum = quantumRibbon();
   const browser = sectionBrowser();
+  const link = byId('draftLink');
+  function offerDraft(icon,title,detail) {
+    link.querySelector('use').setAttribute('href','/images/tools.svg#'+icon);
+    link.querySelector('strong').textContent = title;
+    link.querySelector('small').textContent = detail+' · No scan used';
+    link.hidden = false;
+  }
   const entries = [];
   let current = null, currentKind = null, selectedIndex = null;
   function clear() {
+    link.hidden = true;
+    byId('sceneReview').after(link);
     current = null;
     currentKind = null;
     selectedIndex = null;
@@ -126,6 +136,10 @@ export function plannerReview({map,layer,placePicked,showReview,showMap,units}) 
   function select(entry, {zoom=false, popup=false, position, reveal=false}={}) {
     if (!entry) return;
     selectedIndex = entries.indexOf(entry);
+    if (sectionStart(current,selectedIndex)) {
+      entry.card.after(link);
+      offerDraft('scan','Start a scene at section '+(selectedIndex+1),'Section start and destination B');
+    } else link.hidden = true;
     for (const item of entries) {
       const active = item === entry;
       item.card.classList.toggle('selected',active);
@@ -218,6 +232,9 @@ export function plannerReview({map,layer,placePicked,showReview,showMap,units}) 
     byId('analysisPanel').hidden = false;
     if (kind === 'scene') {
       scene(result);
+      if (Number.isFinite(result.observations?.latitude) && Number.isFinite(result.observations?.longitude)) {
+        offerDraft('route','Plan from this scene','Copy both places');
+      }
     } else if (kind === 'atlas') {
       byId('reviewHeading').textContent = 'Map preview';
       byId('routeSummary').textContent = 'No model analysis or scan credit used.';

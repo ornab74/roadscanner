@@ -2,11 +2,81 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parseCoordinates,scenePayload,caution,coverageText,notesForRequest} from '../cloudflare/public/pages/planner-data.mjs';
 import {validateScan} from '../cloudflare/security.mjs';
-import {observationChange} from '../cloudflare/public/pages/scene-fields.mjs';
+import {observationChange,conditionChange} from '../cloudflare/public/pages/scene-fields.mjs';
+import {inspectInputs} from '../cloudflare/public/pages/planner-inputs.mjs';
 import {filterSections,sectionProfile} from '../cloudflare/public/pages/planner-sections.mjs';
-import {blankDraft,hasDraft,reportDraft} from '../cloudflare/public/pages/planner-drafts.mjs';
+import {blankDraft,hasDraft,reportDraft,linkedDraft} from '../cloudflare/public/pages/planner-drafts.mjs';
 import {historyRows} from '../cloudflare/public/pages/planner-history.mjs';
 import {captureOutdated} from '../cloudflare/public/pages/planner-images.mjs';
+
+test('linked drafts use the selected mapped start, never an unaligned or estimated section',()=>{
+  const defaults = {routeVehicle:'other',sceneVehicle:'Car',routeNotes:'',travelMode:'driving'};
+  const points = [{label:'Origin'},{label:'Loading dock',point:{latitude:50,longitude:7}}];
+  const section = {geometry_provenance:'IMPORTED',geometry:{coordinates:[[4,49],[6,50]]}};
+  const result = {status:'proposal',geometry_alignment:{status:'matched'},segments:[{},section]};
+  const source = {mode:'route',points,fields:{travelMode:'walking',routeNotes:'Private note'},result,index:1};
+  const scene = linkedDraft(source,defaults);
+  assert.deepEqual(scene.points[0].point,{latitude:49,longitude:4});
+  assert.equal(scene.fields.sceneVehicle,'Pedestrian');
+  assert.equal(scene.fields.routeNotes,'');
+  assert.deepEqual(scene.observations,{});
+  assert.notEqual(scene.points[1].point,points[1].point);
+  const route = linkedDraft(scene,defaults);
+  assert.equal(route.fields.travelMode,'walking');
+  assert.equal(route.fields.routeVehicle,'');
+  assert.deepEqual(route.points,scene.points);
+  assert.equal(linkedDraft({...source,index:0},defaults),null);
+  section.geometry_provenance = 'UNSUPPORTED';
+  assert.equal(linkedDraft(source,defaults),null);
+  section.geometry_provenance = 'IMPORTED';
+  result.geometry_alignment.status = 'unmatched';
+  assert.equal(linkedDraft(source,defaults),null);
+});
+
+test('condition picker accepts exact choices without deleting unrecognized observations',()=>{
+  assert.deepEqual(conditionChange('traffic','Slow after the exit','Heavy'),{conflict:true,selected:false,value:'Slow after the exit'});
+  assert.deepEqual(conditionChange('traffic',' light ','Light'),{selected:true,value:''});
+  assert.deepEqual(conditionChange('road_type','City street','Ramp'),{selected:false,value:'Ramp'});
+  assert.equal(conditionChange('weather','Unknown','Snow').value,'Snow');
+  assert.equal(conditionChange('weather','Fog on bridge, Rain','Fog').value,'Fog on bridge, Rain, Fog');
+  assert.equal(conditionChange('obstacles','Ice near curb\nIce','Ice').value,'Ice near curb');
+  assert.throws(()=>conditionChange('traffic','Light','Fog'),/Unknown condition/);
+});
+
+test('input check handles a free-text scene destination, observations and unplaced pins independently',()=>{
+  const draft = blankDraft('scene',{sceneVehicle:'Car',modelName:'Model',routeNotes:''});
+  draft.points = [{label:'40.75, -73.99'},{label:'West door'}];
+  draft.observations = {weather:' UNKNOWN '};
+  const errors = () => inspectInputs(draft).filter(row=>row.error).map(row=>row.id);
+  assert.deepEqual(errors(),['weather']);
+  draft.observations.sensor_notes = 'Wet pavement.';
+  assert.deepEqual(errors(),[]);
+  assert.equal(inspectInputs(draft)[0].detail,'');
+  draft.points[1].label = 'a'.repeat(257);
+  assert.deepEqual(errors(),['endPlace']);
+  draft.mode = 'route';
+  draft.points = [{label:'86, 180'},{label:'West door'}];
+  assert.deepEqual(errors(),['startPlace','endPlace']);
+  draft.points = [{label:'40.75, -73.99'},{label:'40.750001,-73.99'}];
+  assert.match(inspectInputs(draft)[1].error,/overlap/);
+  draft.points[1].label = '40.751, -73.99';
+  assert.deepEqual(errors(),[]);
+});
+
+test('review uses the final note budget, checks stale captures and leaves draft data unchanged',()=>{
+  const draft = blankDraft('route',{travelMode:'walking',routeNotes:'x'.repeat(1170)});
+  draft.points = [{label:'South gate',point:{latitude:45,longitude:0},context:'side entrance'},{label:'45.01,0'}];
+  draft.images = [{caption:'Door at the west side',view:{pins:[{latitude:46,longitude:0},null]}}];
+  const before = structuredClone(draft);
+  const rows = inspectInputs(draft);
+  assert.deepEqual(draft,before);
+  assert.ok(!rows.find(row=>row.id==='routeVehicle'));
+  assert.match(rows[0].detail,/45.000000, 0.000000 · side entrance/);
+  assert.match(rows.find(row=>row.id==='imagePreviews').warning,/pin moved/);
+  const message = rows.find(row=>row.id==='routeNotes').error;
+  assert.throws(()=>notesForRequest({start:draft.points[0].context},draft.fields.routeNotes,[draft.images[0].caption]),
+    error => error.message.includes(message.match(/\d+ characters/)[0]));
+});
 
 test('planner parses signed latitude, longitude and rejects out-of-map coordinates',()=>{
   assert.deepEqual(parseCoordinates('  -0.5, +.25\n'),{latitude:-.5,longitude:.25});

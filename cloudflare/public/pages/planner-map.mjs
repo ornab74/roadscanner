@@ -8,7 +8,8 @@ const missingTiles = 'Map imagery is incomplete. Retry loading the tiles before 
 export function fitView(map, bounds, maxZoom = 18) {
   const {x,y} = map.getSize();
   const top = Math.min(82, Math.round(y*.36));
-  const right = Math.min(84, Math.round(x*.24));
+  // Even on a narrow landscape map the zoom buttons occupy a full 44px.
+  const right = Math.min(84, Math.round(x*.4));
   map.fitBounds(bounds,{
     paddingTopLeft:[Math.min(40,Math.round(x*.13)),top],
     paddingBottomRight:[right,Math.min(43,Math.round(y*.2))],
