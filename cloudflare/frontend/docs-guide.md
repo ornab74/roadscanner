@@ -1,48 +1,77 @@
-This handbook describes the deployed QRoadScan application and its versioned HTTP API. It covers the browser workspace, private vehicle garage, road proposals, aircraft briefings, account security, and server integration. Examples use illustrative vehicles and public airport coordinates. Example performance values are not manufacturer recommendations, flight-planning standards, or observations about your vehicle.
-
-The visible interface and the machine-readable [OpenAPI specification](/openapi.yaml) serve different purposes. This handbook explains the workflows, assumptions, failure cases, and integration decisions. The specification lists request fields and endpoint contracts. Use both when building an integration. Keep your API key on your own server, and begin with the smallest permissions needed for the job.
-
 ## API quick start
 
-Start with the focused [destination approach risk example](#complete-route-quick-start) above. For reusable server clients, see the [complete route integration examples](#complete-route-integration-examples).
+Check your key for free, then request a route between two points in Manhattan. The route example shows how to read the caution score for the final approach. You can stop after checking your key without spending an attempt.
 
-Choose a server client: [Python httpx](#python-with-httpx), [async httpx](#python-with-async-httpx), [Python requests](#python-with-requests), [JavaScript fetch](#javascript-server-client-example), [Axios](#javascript-with-axios), [TypeScript](#typescript-with-fetch), [Go](#go-client-example), [C#/.NET](#c-sharp-client-example), or [PHP cURL](#php-curl-client-example). The complete examples below read credentials from server environment settings and include timeout, redirect, and error handling.
+### Create a key
 
-The versioned API uses the production base URL below. The URL path remains `/api/v1/` for compatibility, while the capabilities response identifies the current additive API contract. Existing clients can continue using established endpoints. New clients should discover capabilities and key permissions before starting expensive work.
-
-```text
-https://ride.qroadscan.com/api/v1
-```
-
-Create a named, expiring API key in [Settings → API access](/settings/user#apiAccess). Choose Read-only, Road planner, or Full user API according to your integration’s needs. Copy the key once and put it in your trusted server’s secret store. The app does not show the raw key again. Changing a password ends browser sessions; it does not automatically replace every integration key, so revoke keys explicitly when required.
-
-For a local server-side experiment, set the environment variable without committing it to a repository. The value below is a placeholder, not a usable key. Shell history, logs, shared terminals, build output, and crash reports can expose credentials, so use your normal secret-management practices.
+1. Sign in and open [Settings → API access](/settings/user#apiAccess).
+2. Give the key a name and an expiry. Choose **Road planner** for this guide. **Read-only** works for the checks in the next step.
+3. Copy the secret once. Store it as `QRS_API_KEY` in your server environment. For a local Bash session, the following prompt keeps the value out of shell history.
 
 ```bash
-export QRS_API_KEY='YOUR_PRIVATE_QRS_API_KEY'
+read -rs -p 'QRoadScan API key: ' QRS_API_KEY
+echo
+export QRS_API_KEY
 export QRS_BASE='https://ride.qroadscan.com'
+```
 
+> **Keep the key on your server.** Never paste it into these docs, a URL, a mobile bundle or browser JavaScript. [Revoke an exposed key](#authentication-permissions-and-key-lifecycle) and issue a replacement.
+
+### Check your permissions
+
+[GET /api/v1/key](#get-key) accepts any valid API key. Use a terminal, Python 3 or a Node.js module with built-in `fetch`. The examples on this site only display code. They never send a request on your behalf.
+
+<!-- CHECK_KEY -->
+
+Look for `routes:write` in `scopes`. The response also includes the key ID, expiry and a diagnostic `request_id`. It never echoes the secret. A `401` means authentication failed. A `403` on the next call can mean the key needs a different permission.
+
+### Check the available balance
+
+Use [GET /api/v1/account](#get-account) with `account:read`. You can also check [capabilities](#get-capabilities) for service features without using a scan.
+
+```bash
 curl --fail-with-body --silent --show-error \
   "$QRS_BASE/api/v1/account" \
   -H "Authorization: Bearer $QRS_API_KEY"
 ```
 
-A successful account response includes the current plan, account status, and available scan credits. Reading an account does not reserve a credit. If this first request fails, solve authentication or scope issues before submitting a scan, image, or route request. Do not debug authentication by repeatedly making paid model calls.
+Continue only if `api_credits` is at least 1. This includes available API trial attempts and any paid balance. The browser allowance has a [separate limit](#free-access-and-usage-limits).
 
-Next, inspect capabilities and the permissions on your current key:
+### Request a route {#complete-route-quick-start}
+
+> **This step uses one attempt.** Capture the request body and a unique idempotency key before sending. If the connection drops, reuse both unchanged to [recover the same operation](#operation-status-and-idempotent-recovery).
+
+Generate the key **once per new route** in your shell. `QRS_REQUEST_ID` below is your client’s idempotency key. The server’s `request_id` in a response is a different identifier.
 
 ```bash
-curl --fail-with-body --silent --show-error \
-  "$QRS_BASE/api/v1/capabilities" \
-  -H "Authorization: Bearer $QRS_API_KEY"
-
-curl --fail-with-body --silent --show-error \
-  "$QRS_BASE/api/v1/key" \
-  -H "Authorization: Bearer $QRS_API_KEY"
+export QRS_REQUEST_ID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
 ```
 
-Capabilities describe supported surfaces, quotas, documentation links, and advisory scope. Key introspection returns the key’s identifier, scopes, and expiry metadata, not its secret. These discovery calls authenticate your key but do not require a separate content scope. They are useful when diagnosing why a valid Read-only key cannot create a vehicle or start a model analysis.
+Pick **one** client and run it in that environment. The cURL example uses `jq` to extract the result. [POST /api/v1/routes](#post-routes) builds its own map views from the coordinates.
 
+<!-- ROUTE_EXAMPLES -->
+
+### Read the final approach
+
+This is an illustrative excerpt from the full response. Your route and score can differ. The cURL command prints just `status` and `destination`.
+
+```json
+{
+  "status": "proposal",
+  "endpoint_inspections": {
+    "destination": {
+      "adjacent_section_risk_score": 13,
+      "access_verified": false
+    }
+  }
+}
+```
+
+- **`proposal`** — inspect the steps and mapped line. Here, 13 out of 100 is the [modeled caution index](#road-color-and-severity-interpretation) of the last section. Access to the driveway still needs independent confirmation.
+- **`needs_context`** — no connected proposal is available. Show the explanation, keep a missing score as unknown and ask the user to review the pins. No completed report is saved. Reusing that key can return `409 route_analysis_failed`.
+- **HTTP error or timeout** — use the [recovery guide](#errors-request-ids-and-retries) before starting new work.
+
+For a map, use [route geometry and section fields](#what-the-response-provides). To persist a request, save GeoJSON and fetch the report, start with a [complete example](#complete-route-integration-examples).
 
 ## Delivery driver demo
 
@@ -239,30 +268,41 @@ An endpoint's `adjacent_section_risk_score` is the score of the accepted first/l
 
 A `needs_context` result contains empty `steps` and empty GeoJSON features with a null route summary score. No straight line is substituted for a missing road connection. If imagery or the model is unavailable, an error can be returned instead. Paid credits follow the refund rules; an admitted free attempt remains counted. One call requests one objective; comparisons require separate calls with separate idempotency keys and separate attempts.
 
-## Free access and usage limits
+## Free usage and limits {#free-access-and-usage-limits}
 
-Registration is open. Create an account at [Register](/register), accept the Terms, then sign in. The first dashboard visit offers a four-step guide that you can reopen with **Quick start**. You do not need to provide an API-provider key to use the browser trial.
+You can use up to **5 free browser attempts per UTC day** and **3 API trial attempts in total** per account. [Settings](/settings/user) shows what is available now. The browser trial works without a developer key.
 
-| Allowance | Per account | Shared service ceiling | Reset |
-| --- | --- | --- | --- |
-| Browser scene/route analysis | Up to 5 free attempts | 50 free attempts per UTC day; 500 per UTC month, combined with API trials | Midnight UTC; unused attempts do not accumulate |
-| API scene/route trial | 3 free attempts total, across all keys | Same shared ceilings | No daily or monthly refill |
-| Account, capabilities and key reads | No scan allowance | Ordinary request rate limits | See response headers |
-| Vehicle image generation | Not included in free scans | Requires an existing paid balance and PHF approval | Existing image-specific limits |
+### What uses an attempt?
 
-These are **attempt allowances**. An admitted free request still counts if the model fails, needs more context, or the request's reservation expires: upstream work can cost money even when no route is saved. Replaying a completed request with the same key and idempotency key does not create a new attempt. A new idempotency key represents new work. Paid reservations are refundable only before billable provider work starts.
+| Action | Cost |
+| --- | --- |
+| Review a draft, preview the map atlas, play a saved proposal or reopen History | No scan |
+| **Scan scene** or **Plan route** | One attempt |
+| **Compare routes** | Up to four attempts, even when proposals overlap |
+| [Check a key](#get-key) or [read your balance](#get-account) | No scan |
+| Generate a vehicle illustration | One paid credit once generation starts. Free scans do not apply. |
 
-The browser allowance cannot be moved into an API key. Creating another key does not refill the API trial. Four-objective comparisons can consume four attempts. A balance can change between checking it and submitting: the database makes the final reservation atomically, including concurrent requests. Shared limits may stop free access before an individual allowance is exhausted. Existing paid credits may fund work after a trial limit is reached; payments and automatic overages remain disabled.
+> **Free attempts count when accepted.** A provider failure, expired reservation or `needs_context` result can use an attempt without saving a report. Check pending work before sending a second request.
 
-Check `GET /api/v1/account` before metered API work. `api_credits` is paid balance plus currently available API trial attempts; `browser_scan_credits` is paid balance plus currently available browser attempts. These two totals overlap in the paid balance: **do not add them together**. `paid_credits` is the actual stored paid balance. `free_allowance` describes the trial limits and remaining amounts.
+### When do free scans reset?
+
+- **Browser** — midnight UTC. Unused attempts do not roll over.
+- **API** — three total across all keys. Creating a key or waiting until tomorrow does not replenish this trial.
+- **Shared capacity** — up to 50 free attempts per UTC day and 500 per UTC month, across browser and API use. When a shared limit is reached, your available total can be lower than the personal limit.
+
+For example, a browser user with five attempts can request four comparisons and one scene scan if capacity remains available. A new API trial with three attempts cannot cover all four objectives on its own.
+
+### Understand the API balance
+
+[GET /api/v1/account](#get-account) shows eligible amounts at the time of the read. It does not hold a place for your next request. Here is a shortened example for an account with two existing paid credits, five browser attempts and three API trial attempts.
 
 ```json
 {
   "plan": "free",
   "status": "active",
-  "api_credits": 3,
-  "paid_credits": 0,
-  "browser_scan_credits": 5,
+  "api_credits": 5,
+  "paid_credits": 2,
+  "browser_scan_credits": 7,
   "free_allowance": {
     "enabled": true,
     "reset_timezone": "UTC",
@@ -278,242 +318,507 @@ Check `GET /api/v1/account` before metered API work. `api_credits` is paid balan
 }
 ```
 
-This illustrative response omits the server's current `day` field. An exhausted allowance without paid funds returns `402 insufficient_api_credits`. A rate limit can independently return `429`. Do not poll either failure in a tight loop. These limits control free scan admission, **not a guaranteed dollar ceiling** on Cloudflare or AI-provider invoices. Homepage previews, speech, aircraft evidence and other features retain their own separate controls.
+**Do not add the two totals.** `api_credits` is 3 + 2 and `browser_scan_credits` is 5 + 2. Both include the same two paid credits. The browser’s free attempts cannot fund API work.
 
-## Authentication and request lifecycle
+### When a request is declined
 
-1. Create an account in the browser and sign in. If you enroll a security key, keep a spare: password-plus-key sign-in is required thereafter.
-2. In [Settings → API access](/settings/user#apiAccess), create a named, expiring key. Start with **Road planner** for road work, or **Read-only** for inspection.
-3. Store the raw value once as `QRS_API_KEY` in your server's secret store. It is a QRoadScan key, not your OpenAI, Grok or Cloudflare credential.
-4. Send `Authorization: Bearer ...` over HTTPS. Do not put credentials in query strings, frontend bundles, mobile source code or analytics logs.
-5. Verify `GET /api/v1/key` and `GET /api/v1/account` before metered work. Choose the least required scope below.
-6. For scans, route analysis and image generation, generate an idempotency key of 16–128 allowed characters. Reuse the same key and unchanged payload only when recovering that same operation.
-7. Use a bounded request timeout. A transport timeout is not proof that provider work stopped. Check operation status where an operation ID is available, or retry with the original idempotency key.
-8. Inspect semantic status as well as HTTP status. A route can return `needs_context` without a usable navigation proposal. Never treat that as a connected road route.
-9. Save owned report IDs, request IDs and safe error codes. Redact keys, private images and full home-address payloads in logs.
+- `402 insufficient_api_credits` — check the channel, shared limits and existing paid balance. [Purchases are disabled](#stripe-sandbox-billing).
+- `429` — a separate [rate limit](#rate-limits-quotas-and-cost-controls) was reached. Follow `Retry-After` even when scans remain available.
+- **You lost the response** — see [operation recovery](#operation-status-and-idempotent-recovery) before starting new work. A completed replay with the original API key and idempotency key uses no extra attempt.
 
-API Bearer requests do not use the browser CSRF-token flow. Browser session mutations do require the signed CSRF token and same-origin checks. An API key never grants admin publishing rights, account password changes or security-key management.
+## Request lifecycle {#authentication-and-request-lifecycle}
 
-## Endpoint reference
+A route request can finish after your client disconnects. Keep the request, its result and the diagnostic ID together so that you can recover the outcome without duplicating work.
 
-The table below is generated from the deployed OpenAPI source. Use the workflow guides below for request bodies, examples and interpretation. Download [OpenAPI 3.1](/openapi.yaml) to import the full schemas into your API tooling. No browser “try it” widget sends private keys or spends your allowance implicitly.
+### Before sending
+
+1. Create an [API key](#authentication-permissions-and-key-lifecycle) for this integration. Keep it on a trusted server. The [API quick start](#api-quick-start) sets up `QRS_API_KEY` and `QRS_BASE` for the shell examples.
+2. Inspect [permissions](#get-key) and [available credits](#get-account). The account read cannot reserve a credit.
+3. Validate the fields in the [reference](#endpoint-reference). Save one new idempotency key and the request body together for a metered write. A UUID works for routes, scene scans and image generation.
+
+### At request time
+
+Send `Authorization: Bearer <key>` over HTTPS to `https://ride.qroadscan.com`. Use `Content-Type: application/json` for JSON payloads and `Idempotency-Key` where required. Set a bounded timeout and disable redirects for authenticated requests. Keep secrets out of URLs, client bundles and logs.
+
+### After a response
+
+| Outcome | Next action |
+| --- | --- |
+| Successful response | Verify the content type. Inspect the result’s own status before rendering it. |
+| `needs_context` | Show the explanation and allow the user to review their inputs. A revised request is new work. |
+| Error response | Record `X-Request-ID` and the [error code](#errors-request-ids-and-retries). Avoid logging full addresses, images or credentials. |
+| Connection lost | Follow [operation recovery](#operation-status-and-idempotent-recovery) with the original key and payload. |
+
+Store owned report IDs to retrieve results later. For a complete implementation, choose one of the [seven route clients](#complete-route-integration-examples).
+
+## API reference {#endpoint-reference}
+
+All requests use `https://ride.qroadscan.com` and a server-side Bearer key. Open an endpoint to see its permission, inputs and responses. Download the [OpenAPI 3.1 specification](/openapi.yaml) or follow the [API quick start](#api-quick-start) to make a first request.
 
 <!-- ENDPOINT_REFERENCE -->
 
 ### Common request headers
 
-| Header | When to use | Notes |
+| Header | When to use | Value |
 | --- | --- | --- |
-| `Authorization: Bearer $QRS_API_KEY` | Every versioned API request | Keep it on your trusted server |
-| `Content-Type: application/json` | JSON request bodies | Unsupported content types are rejected |
-| `Idempotency-Key: UUID` | Metered mutations | Same operation, same body, same key |
-| `Accept: application/json` | Optional | Errors may use `application/problem+json` |
+| `Authorization` | Every versioned API request | `Bearer` followed by a space and your server key |
+| `Content-Type` | JSON request bodies | `application/json` |
+| `Idempotency-Key` | Metered writes | One unique value per operation, reused for the same payload on retry |
+| `Accept` | Optional | `application/json` for JSON. Errors may use `application/problem+json`. |
 
 ### Response envelopes and pagination
 
-Account and key endpoints return objects directly. Report lists return `data`, `pagination` and `meta`. Follow the signed `pagination.next_cursor` with the same account; do not edit the cursor or assume a numerical offset. Report ownership is enforced even if another ID is guessed. Image and marker endpoints return image bytes, so do not parse those bodies as JSON.
+Account and key endpoints return objects directly. Report lists return `data`, `pagination` and `meta`. Send `pagination.next_cursor` unchanged with the [next request](#reports-and-signed-pagination). Images and markers return image bytes. See [response formats](#endpoint-reference-and-response-shapes) for examples.
 
 ### API versioning and compatibility
 
-The URL prefix is `/api/v1`. The capabilities document reports the additive API contract version; that number is distinct from the path prefix. Clients should tolerate extra response fields, handle documented enum/status cases, and reject unsafe assumptions about unknown proposal states. The machine-readable specification documents HTTP contracts; the guides explain data provenance and workflow limits.
+The path prefix stays `/api/v1`. [Capabilities](#get-capabilities) reports the additive API contract version separately. Allow new response fields and handle unrecognized route states as unavailable until you can interpret them safely. The reference above is generated from the same file you download.
 
-## Quick start in the app
+## App quick start {#quick-start-in-the-app}
 
-Start at [Home](/home), create an account if registration is open, and sign in. The dashboard shows your available browser scans. [Settings](/settings/user) separates free attempts, API trials and paid credits. See [free access and usage limits](#free-access-and-usage-limits) for details. You can review saved reports even when your scan balance is zero.
+Try a route between two public places, check the pins and preview a turn. You can explore the [delivery demo](/demo/delivery) without an account or follow the steps below in your own workspace.
 
-Open [Settings → Garage](/settings/user#garage) and add a vehicle. Choose its actual vehicle type explicitly. A motorcycle should be saved as `motorcycle`, an articulated truck as `truck`, and an airplane as `aircraft`. The make or model text does not silently override the type. This matters because the type selects the appropriate workspace, advisory language, specifications, and transparent map icon. The garage highlights the known Kawasaki Z125/type mismatch and offers a correction that you must choose yourself.
+### Open the planner
 
-Open [Route](/dashboard) to plan a journey. Enter latitude and longitude separated by a comma, or search for an address and select a result. **Use my location** sets A after you grant permission.
+[Create an account](/register) or [sign in](/login), then open the [planner](/dashboard). Your remaining browser scans appear beside the planning controls. Select **Quick start** to reopen the guided tour at any time.
 
-To place a pin, select its pin button and tap the map. For more precision, move the map under the center target, then choose **Set A here** or **Set B here**. With a keyboard, use the arrow keys to move the map, Enter to confirm and Escape to cancel. Drag either pin to refine the entrance.
+You can use the generic road profile. A saved [garage vehicle](#garage-profiles-and-vehicle-types) is optional for this example.
 
-Use **Layers** to switch between Streets, Night and Satellite or turn on radar. Satellite images cannot confirm legal access to a driveway or loading bay. Under **Route units**, choose miles and mph or kilometers and km/h. The same control appears in **Guidance settings**. The browser remembers your choice when local storage is available.
+### Place two pins
 
-Choose driving or walking and a preference. For driving, **Vehicle & notes** lets you select a saved road vehicle. The character count includes pin details and image captions.
+1. Choose **Route**. Enter `40.7585419, -73.9772075` in **A · Start** and confirm the location.
+2. Enter `40.7534788, -73.9808768` in **B · Destination**. Check that both pins are in Midtown Manhattan.
+3. Leave **Travel mode** on **Driving** and **Preference** on **Balanced**. Choose **Review** beside **Plan route**.
 
-Use **Entrances & images** to inspect either pin, attach up to two map views or images, or preview the automatic map atlas without spending a scan. Select a thumbnail to zoom or remove that image. **Undo removal** restores the last removed image or group until the next attachment change. For map captures, **Show on map** returns to the captured view and keeps your current pins. If **Check pins** appears, review the images for old pin positions before sending them.
+> **No scan used yet.** Review checks your draft on this device. Select a row to fix a location or another input. You can do this even with zero scans available.
 
-Choose **Review** beside the scan button to check your draft locally. The checklist flags missing information, unresolved route addresses, overlapping endpoints and notes that exceed the limit after adding image and pin details. Select any row to edit it. Review works even with zero scans available. It uses no scans and does not request your location. On a small screen with the keyboard open, use **Map** and **Back** to switch between the map and form.
+### Choose what to run
 
-Confirm both endpoints before selecting **Plan route**. The application captures a street overview, requests endpoint and corridor images, and tries to align the model proposal with mapped road shapes. **Compare routes** requests up to four proposals for time, turns, modeled caution and fuel. Multiple requests can return the same path. Each admitted free attempt counts. Once billable work begins, a paid attempt uses one credit even if the result asks for more context.
-
-Use [Scene scan](/dashboard#scene) to assess your own observations. Set the observation point at A and enter a destination name or address at B. Choose a vehicle type and model and add at least one observation. Blank conditions are recorded as unknown.
-
-Use **Quick add** for common conditions, or choose **More** to select weather, traffic, road type and obstacles together. Tap a selected condition again to remove it. **Apply to scene** updates the form. Closing the picker cancels those changes. Edit custom traffic and road descriptions directly in the form. **Clear** resets observations and **Undo clear** restores them until your next observation edit.
-
-Route and Scene scan each keep a separate draft in this tab. When you first switch, the second draft starts with the same two locations. After that, each keeps its own pins and inputs. **New** starts a fresh draft. **Undo** restores the last draft you replaced. Reloading or leaving the page clears unsaved drafts, including images.
-
-Select a mapped direction and choose **Start a scene at section…** to use its first point as A and keep the route destination. From a scene assessment, **Plan from this scene** copies both places into a route draft. Confirm a typed destination on the map before planning. The new draft leaves out observations, photos and access notes. Check the vehicle and travel mode. If a draft already exists, you can open it or start a new one. Neither choice runs a scan.
-
-If an analysis is interrupted, **Check pending scan** reuses its original request identifier. If the server never received the request, the retry can start the analysis. Check [History](/dashboard#reports) before sending a new one.
-
-History lists up to 100 saved results from the past 90 days. Filter by route or scene, or search by report number or date. Opening a report uses no scans and keeps your draft intact. **Back to history** returns to the same list. Choose **Edit copy** to use a saved result as a starting point. The original report stays unchanged.
-
-For an aircraft, use [Aircraft briefing](/aircraft). Select a saved aircraft profile, provide the airport codes and coordinates, enter the scenario altitude and usable fuel, then refresh the evidence. Airport codes and map coordinates are separate user inputs; the application does not verify that they refer to the same airport. Review traffic availability, airport observations and forecasts, pressure-level winds, and the explicit fuel assumptions. An optional AI review explains the supplied evidence; it does not authorize a flight.
-
-## What the different outputs mean
-
-QRoadScan has several distinct surfaces. They should not be treated as interchangeable measurements. The homepage’s Grok guess-mode colorwheel creates a fictional road scene and a modeled score. It is not a live sensor reading, a location-specific accident probability, or proof that a road is safe. Refreshing that simulation calls the configured provider rather than reusing a stored simulated reading.
-
-A scene scan assesses observations supplied by the user or API client. If you submit “rain,” “heavy traffic,” or “construction,” the model considers those statements as inputs. It does not independently prove them. The returned report identifies the supplied observations and provider provenance so an integration can preserve that distinction.
-
-A visual road proposal uses map images, selected endpoints, available weather estimates, and a model-generated corridor. Imported road geometry improves how a ribbon follows mapped streets. It does not validate every turn restriction, bridge capacity, property boundary, road closure, lane, or legal maneuver. Weather caution scores are modeled severity indices, not calibrated accident probabilities.
-
-A garage illustration is artwork. It can reflect a make, model, color, year, and holiday theme, but it is not a verified photograph or a record of a vehicle’s mechanical configuration. Never derive aircraft performance, truck clearance, tire condition, braking capability, or manufacturer specifications from that artwork. The tiny map marker is a separate transparent vector representation based on the saved type and color; it does not require another image-generation credit.
-
-An aircraft briefing combines independently timestamped external sources with user-supplied assumptions. OpenSky positions can be incomplete or delayed. METARs describe airport observations. TAFs describe airport forecasts. Winds aloft are model samples at pressure levels. Fuel figures are deterministic scenario arithmetic. AI commentary is interpretation of that evidence, not certified ATC, separation, collision avoidance, dispatch authority, or a go/no-go decision.
-
-## Account, credits, and privacy basics
-
-Account resources are private to their owner. A garage profile, private illustration, saved report, or active vehicle selection cannot be read merely by guessing its identifier. API keys inherit the owning account’s resource boundary, and the server enforces permissions on every relevant endpoint. An administrator’s browser role does not turn an ordinary API key into an administrator credential.
-
-Credit reservations occur before a metered provider operation. A successful scene scan, completed road proposal, or delivered garage illustration uses one credit. Once model or image generation starts, a provider failure, invalid output, `needs_context` route, alignment failure, or stale vehicle update also consumes that reservation. Validation and pre-generation PHF failures still refund it. A network timeout on your client is different from an explicit failure: the server may still be processing. Keep the same idempotency key when checking the same logical operation so you do not unintentionally create another charge.
-
-The browser uses Secure, HttpOnly, host-only session cookies. State-changing browser requests require a signed CSRF token and the correct origin. API requests under `/api/v1/` use an explicit Bearer key and do not fall back to a browser session. Do not copy the browser’s session cookie into a server integration, and do not put a server API key in a public JavaScript bundle or a query string.
-
-Vehicle profiles and stored reports are encrypted at rest. Generated image blobs are encrypted with an owner/vehicle/image binding. Private image responses use `no-store` and require authentication. The application does not publish a public bucket URL for your illustration. Provider services necessarily receive the bounded input needed to fulfill an explicit model request; their own processing terms and retention policies also apply.
-
-Do not include a VIN, home address, license plate, account password, provider key, or other unnecessary personal information in a vehicle’s appearance notes. A descriptive phrase such as “olive camouflage panels with a black seat” is useful. A registration document or secret key is not. Appearance fields are descriptive data, not a place to instruct the application to change its security policy.
-
-## Garage profiles and vehicle types
-
-The garage supports up to twenty active vehicles per account. Each vehicle has a display name, kind, optional make and model, optional year, color description, holiday theme, appearance notes, and a type-specific specifications object. The display name is for your organization; it is not an authentication identifier. The server assigns a UUID and an optimistic `version` to each saved profile.
-
-Choose a vehicle type before saving a new profile. A model name can be ambiguous, and several manufacturers sell cars, motorcycles, boats, industrial equipment, or multiple aircraft categories. QRoadScan does not silently turn a manufacturer name into an operating classification. If a profile was saved under the wrong type, correct it explicitly. A type-only correction retains existing artwork when the descriptive appearance fields remain unchanged; the map marker updates from the corrected type.
-
-A car profile can carry a mass assumption. A motorcycle profile can carry engine displacement and mass. A truck profile can carry height, width, length, gross mass, axle count, and a hazmat flag. A train profile can carry length, mass, rail gauge, and traction type. An aircraft profile can carry true airspeed, cruise fuel burn, usable capacity, fuel unit, scenario reserve, ICAO type designator, and optional OpenSky ICAO24 identifier.
-
-These fields are user-supplied. The application validates their type and broad bounds, but that is not a verification against a manufacturer database. A plausible-looking number can still be wrong. Use the appropriate manual, operator records, or other authoritative vehicle documentation. Do not guess a truck’s loaded mass or an aircraft’s usable fuel capacity from its model name.
-
-Editing a profile requires its current `version`. If another tab or client updates it first, a stale replacement returns `409 vehicle_changed`. Reload the current profile, reconcile your edits, and submit a new replacement with the new version. Do not blindly resubmit a stale body, because that could overwrite a legitimate change made elsewhere.
-
-Appearance changes clear an obsolete illustration so the garage does not display old artwork as if it represented the new description. Changing the display name or performance assumptions does not require regenerating the art. Deleting a vehicle clears its active selection, makes its private resources unavailable, clears the encrypted profile contents, and schedules retained image objects for cleanup.
-
-## Vehicle illustrations, PHF, and holiday themes
-
-The garage’s Generate image action uses the configured GPT Image 2 model. It is explicit: saving a vehicle, selecting a theme, viewing a card, or opening the map does not generate an illustration. A successful delivered image costs one existing scan credit. Generation attempts have daily account and global limits, including failed attempts; this bounds provider spending and discourages repeated filter probes.
-
-PHF means Probabilistic Harm Filtering in this project. The Cloudflare image workflow uses bounded local instruction checks plus structured provider moderation. The description must pass before generation, and the generated image must pass before delivery. A missing, malformed, flagged, or unavailable filter result is not treated as approval. A rejection before generation refunds the reservation; generation and post-generation failures consume it.
-
-The generation prompt asks for the entire vehicle, realistic model proportions, and empty space around outer extremities. The garage card fits the full image inside its display box rather than allowing the image’s intrinsic dimensions to stretch and crop it. Select the illustration to open a larger view. The card is a display of artwork, not a measurement of vehicle dimensions.
-
-Themes include Original, Winter, Halloween, Autumn, Festive lights, and Lunar New Year. Themes are visual: they should not imply that decorations are safe to install on a real vehicle. The prompt requests that decorations avoid obstructing lights, windows, wheels, propellers, intakes, rails, and controls. Actual installations remain a separate real-world engineering and operating decision.
-
-If the image seems to describe a different kind of vehicle, first inspect the saved vehicle type and model. A Z125 entered as a car is a profile mismatch even if a model recognizes the motorcycle name and draws a motorcycle. Correct the type so guidance and markers agree with the actual vehicle. You do not need to spend another image credit merely to fix how an already-generated picture is framed in the card.
-
-Generated images remain private and expire after ninety days. A successful response includes a browser `image_url` for the app, but a server API client should download through the corresponding `/api/v1/garage/vehicles/{id}/image` endpoint with its Bearer key. Do not remove authentication simply to make a third-party image tag load. Instead, fetch the image on your trusted server and apply your own authorized delivery policy.
-
-## Transparent map markers and GPS position
-
-The small vehicle marker is designed for legibility over a map. It has a transparent background, a type-specific top-down shape, a color selected from the garage profile, and limited holiday accents. Cars, motorcycles, trucks, trains, and aircraft have distinct silhouettes. Camouflage descriptions receive an illustrative camouflage palette. The marker is not a tiny crop of the garage’s full-size studio image, which would retain a background and become unreadable at navigation scale.
-
-A marker with an `A` badge identifies the selected start point. It is a preview of where you chose to begin, not proof that your device or vehicle is physically there. Actual road GPS position uses the device’s geolocation updates during fullscreen guidance. When the device reports a valid heading, the vehicle icon can rotate with that heading. If heading is missing, the drawing’s default orientation should not be interpreted as a compass measurement.
-
-Choose **Browse** in a route review to find a street, a turn or a modeled caution level. The colored strip shows mapped sections in order from the start to the destination. Select a section to highlight its line and read the details.
-
-Select **Guidance** on a matched proposal to preview the selected section in full screen. The arrows step through the proposal. Tap the section number between them to jump to another turn.
-
-Choose **Play** to move a blue arrow along the proposal or drag the slider to a point along the route. **Follow** zooms in on the arrow. **Overview** pauses playback and fits the whole route. The preview gives each section a few seconds, so its speed is unrelated to estimated travel time. The percentage measures distance along the proposal. Preview uses no scans and keeps GPS off.
-
-During playback or tracking, a numbered marker identifies the start of the next section when there is room on the map. For closely spaced turns, the **Then** line shows the distance from the upcoming turn to the one after it. Compact view may hide this line on small screens.
-
-Read the limitations and verify proposed turns before traveling. Use **Start guidance** to begin GPS tracking. The app pauses turn cues if the signal becomes stale, accuracy is low or your position leaves the proposed route. Tracking stops on exit, when you leave the app, when you press **Stop**, or when the route changes.
-
-Dragging the map or choosing **Overview** pauses automatic centering. **Recenter** resumes following your GPS position. When GPS is paused or unavailable, choose **Return to preview** to browse the sections without tracking.
-
-If you leave the proposed route, stop somewhere safe before replanning. With a recent, accurate GPS fix, **Start a new draft here** stops tracking and uses that position as A. It keeps the destination and travel preferences and leaves out earlier notes and images. Review both pins before choosing **Plan route**. Preparing the draft uses no scans.
-
-Open **Guidance settings** next to the GPS status to adjust voice and display controls. Narrow screens open in compact view. **Keep awake** requests a screen wake lock during guidance. Battery settings may override it. **Float** opens a separate directions window on browsers supporting Document Picture-in-Picture. Keep the planner visible even when using Float. After locking the screen or switching apps, return to fullscreen and tap **Resume GPS** (or **Start guidance** if fullscreen closed first) when safe. Installing the web app does not enable background GPS.
-
-The fullscreen cockpit separates the next maneuver from journey progress. The maneuver card shows a large distance, the upcoming instruction, the current road and a subsequent “then” instruction. The journey card shows the current matched section, its caution index, remaining distance and progress. Tap the caution button to inspect that section’s explanation on the map.
-
-Arrival time and remaining travel time are **current-pace estimates**, calculated from remaining proposed distance and a usable device-reported or derived speed. They do not include traffic, future stops, speed-limit changes or road restrictions. When speed is unavailable or below 1.5 m/s, the arrival estimate is withheld rather than extrapolating a stationary position.
-
-**Overview** fits the proposed route and pauses automatic following. **Recenter** returns to the device marker and restores following. Dragging the map or inspecting a route section also pauses following so it does not fight manual inspection. The GPS accuracy ring represents the reported location uncertainty; it does not identify obstacles or a safe clearance zone.
-
-**Listen only** is the default. Use spoken directions and the on-screen buttons without a microphone. **Enable microphone** switches to **Talk & listen**. Use **Voice command** or **Start live conversation** to begin listening. **Disable microphone** stops microphone use and leaves spoken navigation available. Your account saves the mode, voice switch, engine and delivery preset encrypted. A saved mode never starts recording automatically.
-
-**Voice** is optional and off by default. In fullscreen, open **Guidance settings**, select GPT natural voice or Device voice, and use **Preview voice** before starting. Check **Spoken directions** for automatic guidance. Use **Mute** on the map to stop speech and end an active voice conversation. **Advanced · descriptive** is the initial delivery choice. It calls out the current road, previews closely spaced turns and gives earlier reminders at higher speeds. Atlas and Clear offer shorter cues. The overview describes the saved proposal. Confirm directions against signs and actual conditions.
-
-With a reliable GPS fix, **Repeat next step** uses your latest distance. **Trip status** reads remaining distance and, while moving, a rough time at your current pace. It uses device speech, as do urgent Advanced cues when available. On supported browsers, tap **Voice command** and say “repeat”, “trip status”, “overview” or “mute”. Each tap listens for one command. The browser may send audio to its recognition service. **Mute** stops automatic speech. Keep the planner visible and fullscreen for tracking.
-
-Ask “Where do I go next?”, “What’s my risk score?” or “What’s the weather?” with **Voice command**, or use **Repeat next step**, **Section risk** and **Local weather**. The saved risk score describes the current mapped section. It is a model estimate, not a probability. Local weather uses MET Norway forecasts for a rounded GPS area. Forecast updates do not recalculate the score.
-
-**Live conversation** is optional on supported browsers when enabled by the operator. Start voice guidance on a saved route, then choose **Start live conversation**. Microphone audio, proposed steps and progress updates are shared with OpenAI. Ask follow-up questions about the current score, next maneuver or remaining journey. Live mode automatically checks the area forecast and shares it with the assistant. Coordinates sent to MET Norway are rounded to 0.05 degrees. Automatic announcements take priority. Choose **End live conversation** to disconnect. The browser closes the call after five minutes, when guidance loses a reliable position, or when you hide or exit the planner.
-
-Atlas is an original delivery preset using OpenAI's built-in `cedar` voice with `gpt-4o-mini-tts`. It is not a cloned person, an impersonation, or a separately trained custom voice. The warm preset uses relaxed phrasing and punctuation pauses for summaries; turn and arrival instructions prohibit added fillers and invented directions. The focused preset uses a more direct delivery. The interface explicitly labels GPT speech as AI-generated.
-
-Automatic cues follow section changes and distance bands rather than speaking on every GPS update. Cloud audio arriving too late for its cue is discarded. Stopping, hiding the page, leaving fullscreen, or losing a usable fix aborts pending audio and cancels playback. A changed maneuver also cancels the prior cue. Arrival speech is distinct from approaching the final section; entering that section alone does not claim arrival.
-
-**Device voice** uses browser speech. When GPT generation or playback fails, the app uses device speech if supported and stops trying GPT on each subsequent cue. Use **Preview voice**, change a voice setting, or re-enable Voice to retry GPT deliberately. Browser speech, autoplay and audio support vary by device.
-
-GPT TTS uses the operator's existing OpenAI key and provider billing; it does not deduct application scan credits. Requests are bounded to 12 per minute and 120 per hour per account, with global hourly and daily caps. API keys remain on the server. Generated audio is delivered with `Cache-Control: no-store`; it is not retained in R2 or saved reports. Browser object URLs are revoked when playback ends or is canceled. The server accepts fixed previews or owner-scoped saved route text, not arbitrary user-supplied speech or voice instructions.
-
-The browser endpoint is `POST /api/route/voice` with the signed session cookie and `X-CSRF-Token`. It returns `audio/mpeg`. Example bodies are `{"cue":"preview","preset":"atlas"}`, `{"cue":"summary","preset":"atlas","report_id":123}` and `{"cue":"turn","preset":"clear","report_id":123,"section_index":1,"distance_m":160}`. The section index identifies the upcoming saved section to enter; the distance is a device-derived estimate, not server verification of vehicle location. This browser endpoint does not accept bearer API keys. `GET /api/route/voice` returns availability and preset metadata to the signed-in browser.
-
-Freshness is checked along with accuracy: positions older than 15 seconds pause turn cues and clear travel estimates until a fresh usable fix arrives. The UI distinguishes tracking, low accuracy, stale GPS, off-route and near-endpoint states. A stale or inaccurate position does not produce an invented reroute.
-
-Poor reported accuracy and off-route positions pause turn cues. The app does not use a pretend GPS position when a desktop cannot provide location. You can still choose endpoints, inspect a route proposal, or view weather evidence without a live position. Do not interpret the selected start marker as a substitute for a valid GPS fix.
-
-The aircraft page’s surveillance positions come from OpenSky when that feed is available, not from the decorative garage icon or the road GPS watch. Reported aircraft positions are a different data source with different latency, coverage, altitude references, and limitations. No aircraft maneuvering or separation instructions are generated by moving a marker.
-
-## Car route workflow
-
-For a car journey, start with a correctly typed car profile or the generic road profile. Select both endpoints and verify that the map includes them. If an address search returns a street or area rather than a mapped house number, adjust the point manually and inspect the intended entrance. An apartment or suite identifier may be removed for address matching; that does not locate the unit inside a building.
-
-The road workspace combines a labeled overview with automatic endpoint street and satellite views and overlapping corridor panels. The image manifest identifies the role, bounds, dimensions, and provider of each automatic view. The model is instructed to reconcile those views rather than relying solely on a zoomed-out overview or remembered street knowledge.
-
-Imported map geometry supplies the road coordinates used for a solid ribbon when a supported connection is found. The model reviews the candidate and annotates its sections. The alignment process is conditioned on the visual corridor; it is not an independent legal routing engine. A road shape in a map can still be closed, private, incorrectly connected, grade-separated, or subject to a restriction not represented in the imported data.
-
-The initial model corridor is a suggestion, not a user requirement. The final review evaluates the connected mapped candidate itself and can describe a reasonable alternative street sequence. A road mentioned by the first model does not become mandatory merely because it appeared in that summary. Explicit preferences you supply, such as via or avoid a named road, still constrain the review. If a route cannot be completed, the status beside the planning controls shows the specific summary and credit settlement.
-
-Read each proposed maneuver and its evidence. “Turn left” in a proposal is not proof that the turn is currently permitted. Follow actual signs, signals, closures, road markings, and applicable rules. The application does not certify lane selection, right of way, speed choice, or access to a private driveway. Use the proposal as reviewable context, not an authority that overrides the road.
-
-When the system returns `needs_context`, it should identify missing evidence or an unsupported connection. The admitted attempt is consumed because provider work has run, and no completed route report is saved for that failed proposal. Improve the endpoint placement, use a shorter corridor, or provide a readable site plan or directory. Do not fabricate a connection through a building or across a barrier to force a colored ribbon.
-
-Road alignment failures include `alignment_failure.code` and an `operation_id` reference. The message distinguishes a service/tile outage, timeout, endpoint offset beyond 150 m, unsupported distance/area, a graph with no directed connection, corridor-name mismatch, excessive detour, a 60-section limit, and resource limits. A service or tile download failure receives at most one automatic retry; a rejected graph or corridor is not retried by relaxing its validation. No additional model call or scan credit is used for that download retry. Fixed diagnostic codes are retained with the failed operation and logged without addresses, coordinates, images or raw provider errors. Older failures did not retain their underlying alignment exception, so their generic message cannot establish the precise historical cause.
-
-### Road color and severity interpretation
-
-New approved mapped routes use NAZA-inspired mandatory classification: the model returns an integer index from 0 to 100 for every section, even when weather, traffic or a street name is missing. Missing conditions no longer force the whole route to grey. Each section shows a numeric badge and its `score_basis`: `weather_estimate` (weather-informed model), `map_context` (mapped features and vehicle context), or `illustrative_baseline` (an explicitly illustrative estimate when observations are sparse). The baseline is chosen by the model, not a fixed fallback percentage, random color, CPU reading or simulated quantum measurement. This follows NAZA's classify-despite-unknown-inputs approach, without presenting synthetic signals as real-world evidence.
-
-An illustrative score is not a measurement, calibrated accident probability, known road condition or clearance certificate. Weather, surface, access and traffic gaps remain explicit even when a numeric index is displayed. A weather estimate near a street is an area forecast, not a measurement of grip on that exact lane. Color differences need a stated modeling reason, rather than cosmetic variety.
-
-New reports use `risk_scoring.version: section-components-v2` and `probability: false`. The LLM assigns five integer `risk_components` to each section; the application computes `risk_score` as the rounded weighted sum below. These are modeling weights, not empirically calibrated accident statistics. The raw model's overall score is superseded by this explicit calculation.
-
-| Component | Weight | Basis |
+| Action | What you get | Browser scans |
 | --- | --- | --- |
-| `geometry` | 25% | Mapped bends and bending per kilometer; length alone does not imply difficulty. |
-| `maneuver` | 25% | Entry heading change and supported connection complexity; legal turns remain unverified. |
-| `weather` | 20% | Available time-specific area forecasts; unavailable conditions require an illustrative hypothesis. |
-| `vehicle` | 20% | Additional demand for the selected vehicle, using supplied specifications and evidence. |
-| `uncertainty` | 10% | Missing or ambiguous section context, kept distinct from an observed hazard. |
+| **Plan route** | One proposed path for the selected preference | 1 |
+| **Compare routes** | Up to four proposals for time, turns, caution and fuel | Up to 4 |
+| [Scene scan](/dashboard#scene) → **Scan scene** | An assessment based on your observations at A | 1 |
+| [History](/dashboard#reports) | A previously saved result | 0 |
 
-The component rubric uses low, moderate and high anchors and does not stretch the scores to fill the available color range. Similar sections can still receive similar indices. Each section card and map popup displays the breakdown, rationale and basis. Saved reports keep their original scoring version; run a new analysis to apply the revised rubric.
+Select **Plan route** once. Each admitted free attempt counts, even if the planner needs more information. See [free usage and limits](#free-access-and-usage-limits).
 
-Click a ribbon to highlight and inspect that section. Clicking close to a ribbon also selects it; background clicks do not reposition endpoints. Choose **Pick start on map** or **Pick destination** to enable one endpoint-placement click. That mode stops after placement. These endpoint pins are planning inputs, separate from the GPS position.
+### Inspect the result
 
-Road shape and road labels are imported separately. Label-only vector features now supply names rather than being treated as drivable roads. Names may be recovered from a sufficiently close, aligned map-label segment and carry `name_provenance: DERIVED_FROM_MAPPED_LABEL`. Ambiguous labels are left unresolved; an actual missing name is shown as a road-class connector, never filled with an invented street name. Old saved reports keep their original scores and labels. Re-analyze to apply the updated matching and scoring; a previously grey report is not silently rewritten.
+Select a colored section on the map. Read the proposed maneuver, its [caution score](#road-color-and-severity-interpretation) and the evidence behind it. Check the final approach against the actual entrance. If the planner asks for more context, [adjust the draft](#route-needs-context) before trying again.
 
-The optional NAZA-inspired state layer is a labeled two-qubit simulation. It changes a decorative fringe or pulse and has a baseline off switch. It does not change mapped coordinates, reported weather, risk scores, or vehicle performance. A reproducibility receipt identifies a simulation state; it is not a signature proving real-world safety or evidence of a physical quantum sensor.
+On a matched route, choose **Guidance** → **Play** to preview it. The blue arrow follows the proposal with GPS off. Preview uses no additional scans. [Learn about GPS and voice](#transparent-map-markers-and-gps-position) before turning on location tracking.
+
+### Return to a report
+
+[History](/dashboard#reports) lists up to 100 saved results from the past 90 days. Filter by type or search by report number or date. **Back to history** returns to the same list. **Edit copy** starts a new draft and keeps the original report unchanged.
+
+If a request was interrupted, check History first. **Check pending scan** reuses the original request identifier. If the server never received the first request, this can start the analysis.
+
+## Scene scanner {#scene-scanner}
+
+Use a scene scan to assess conditions you observed at **one location**. For example, you might have seen rain and roadwork near a station. The scanner works from what you enter. It cannot see the street through your device or verify current conditions.
+
+### Describe the location
+
+1. Open [Scene scan](/dashboard#scene). Set **A** to the observation point using an address, coordinates or a map pin. Use **Use my location** only if you are there.
+2. Enter a destination name or address at **B**. A name is enough for a scene. A route needs two confirmed map points.
+3. Choose **Vehicle** and **Scan model**. Add at least one observation.
+
+### Record what you know
+
+Use **Quick add** for common conditions. Select a chip again to remove it. Open **More** to choose several conditions together, then **Apply to scene**. Closing the picker discards its pending changes.
+
+<figure class="walkthrough" id="observationDemo">
+  <figcaption>
+    <strong>Try Quick add</strong>
+    <p>Practice describing the station approach. Nothing is sent and no scans are used.</p>
+    <div class="demo-choices" role="group" aria-label="Sample observations">
+      <button type="button" aria-pressed="false" data-value="Rain"><i data-icon="rain"></i>Rain</button>
+      <button type="button" aria-pressed="false" data-value="Heavy"><i data-icon="traffic"></i>Heavy traffic</button>
+      <button type="button" aria-pressed="false" data-value="Roadwork"><i data-icon="cone"></i>Roadwork</button>
+    </div>
+    <dl aria-live="polite" aria-atomic="true">
+      <div><dt>Weather</dt><dd>Unknown</dd></div>
+      <div><dt>Traffic</dt><dd>Unknown</dd></div>
+      <div><dt>Obstacles</dt><dd>Unknown</dd></div>
+    </dl>
+  </figcaption>
+</figure>
+
+| Field | Example for the station | When unsure |
+| --- | --- | --- |
+| Weather | Rain | Leave blank if you did not observe the weather. |
+| Traffic | Stop and go | Keep the field empty if the road was out of sight. |
+| Road type | City street | Skip it if you only know the destination. |
+| Obstacles | Roadwork beside the east entrance | Describe what you saw. Avoid guessing whether a lane is open. |
+| Additional observations | Observed from the station at 08:30 | Include the time and source when relevant. |
+
+Blank conditions remain unknown. **Clear** removes the observations. **Undo clear** restores them until your next observation edit.
+
+### Review and scan
+
+Choose **Review** to check your inputs without using a scan. Select a row to edit it. On narrow screens, use **Map** and **Back** to move between the map and the form.
+
+> **One attempt.** Selecting **Scan scene** sends the location, destination and observations to the selected model. Leave out names, license plates and other personal details.
+
+Read the supplied conditions alongside the explanation in the result. A missing obstacle in an assessment gives no assurance that the road is clear. Open a saved result from [History](/dashboard#reports) to review it again for free.
+
+### Move between scene and route drafts
+
+- **From a route** — select a mapped direction, then **Start a scene at section…**. Its first point becomes A. The route destination stays at B.
+- **From a scene** — choose **Plan from this scene**. Confirm a typed destination on the map and check the vehicle and travel mode. Observations, attachments and access notes stay out of the new draft.
+- **If you already have a draft** — open the existing one or start fresh. Switching drafts never submits a scan.
+
+Route and Scene scan each keep their own draft in this tab. The second starts with the same locations the first time you switch. **New** starts over and **Undo** restores the last replaced draft. Reloading or leaving the planner clears unsaved drafts, including images.
+
+For a server integration, see [Submit a scene scan](#submit-a-scene-scan).
+
+## Types of results {#what-the-different-outputs-mean}
+
+First check the source of a result. A score can describe a fictional scene, your own observations or one section of a proposed route.
+
+| Result | What it uses | What to check yourself |
+| --- | --- | --- |
+| [Home simulation](/home) | A fictional road scene and modeled score | Actual conditions at your location. The simulation has no live sensor input. |
+| [Scene scan](#scene-scanner) | Your location, vehicle type and observations | How recent and complete your observations are |
+| [Route proposal](#car-route-workflow) | Map imagery, selected pins, mapped connections and available forecasts | Signs, closures, legal maneuvers, clearance and entrance access |
+| [Garage illustration](#vehicle-illustrations-phf-and-holiday-themes) | The profile’s appearance settings | Actual equipment, dimensions and mechanical condition |
+| [Aircraft briefing](#aircraft-briefing-workflow) | Airport observations, forecasts, traffic feeds, modeled winds and supplied assumptions | Separate timestamps, coverage, approved data and operational decisions |
+
+A [route score](#road-color-and-severity-interpretation) is a modeled caution index. A value of 40 does **not** mean a 40% chance of a crash. The app cannot certify that a road is safe or authorize a flight.
+
+## Account and privacy {#account-credits-and-privacy-basics}
+
+Your saved reports, garage profiles, vehicle illustrations and active selection belong to your account. Use [Settings](/settings/user) to manage your profile, keys and sessions.
+
+### What is saved?
+
+| Data | Where to find it | How it is handled |
+| --- | --- | --- |
+| Unsaved route and scene drafts | The planner tab | Leaving or reloading the planner clears these drafts and their attachments. |
+| Completed reports | [History](/dashboard#reports) | Encrypted at rest. History covers the last 90 days. Raw route images stay out of saved reports. |
+| Vehicle profiles | [Garage](/settings/user#garage) | Encrypted at rest. Choose which vehicle to use for a journey. |
+| Vehicle illustrations | The vehicle card | Private, encrypted images expire after 90 days. Viewing one requires authentication. |
+
+### Choose what to share
+
+A scene request shares the supplied location, destination and observations with the selected model. A route analysis uses map views, endpoint evidence and any context you provide. Providers have their own processing and retention policies. Send only what you need for the task.
+
+Describe a vehicle’s appearance in ordinary terms, such as “olive panels with a black seat.” Leave out VINs, license plates, account credentials and registration documents. Check uploaded site plans for private details before attaching them.
+
+[Voice features](#voice-guidance) have separate data flows. Spoken prompts can work without a microphone. Live conversation shares microphone audio, guidance context and an area forecast while active.
+
+### Keep access separate
+
+Browser sessions use secure, HTTP-only cookies. Tools that run on your server use [API keys](#authentication-permissions-and-key-lifecycle) limited to their permissions and your account. Never put a secret key inside a download link or a public app.
+
+Use [security keys](#browser-sessions-csrf-and-security-keys) to protect browser sign-in. If a developer credential is exposed, revoke it in Settings. Changing the browser password alone does not replace your API keys.
+
+## Set up a vehicle {#garage-profiles-and-vehicle-types}
+
+Save a profile when a vehicle’s size, fuel assumptions or operating mode matters. A generic profile is enough for a first road route. You can keep up to 20 vehicles in your [garage](/settings/user#garage).
+
+### Add and select a vehicle
+
+1. Open **Settings → Your garage → Add vehicle**. Choose a recognizable name and the correct **Vehicle type**.
+2. Enter the details you know. Use the units printed beside the fields and verify values against your manual or operator records.
+3. Choose **Save vehicle**, then **Use profile** on its card.
+4. For driving, open [Route](/dashboard) → **Vehicle & notes** and confirm the selected vehicle. For an aircraft, open [Aircraft briefing](/aircraft).
+
+> **Check the type before saving.** A make or model does not override the selected type. A motorcycle saved as a car can show the wrong marker and load the wrong set of specifications.
+
+### Which details matter?
+
+| Type | Useful inputs | What to review |
+| --- | --- | --- |
+| Car | Loaded mass, dimensions, US MPG, trailer status and length | Access, parking, clearance and fuel assumptions |
+| [Motorcycle](#motorcycle-guidance) | Displacement, loaded mass, US MPG and ABS | Exposure, surfaces and visibility |
+| [Truck](#trucks-18-wheelers-and-commercial-loads) | Configuration, loaded dimensions, axle count, mass and trailer geometry | Turn space and independently verified restrictions |
+| [Train](#train-and-rail-advisory) | Length, mass, gauge and traction | Advisory checklist and operator rules |
+| [Aircraft](#helicopter-and-fixed-wing-profiles) | Category, true airspeed, burn, capacity, units and reserve | Evidence sources and scenario assumptions |
+
+A field can be in range but still wrong. Leave unknown optional values empty. Use manufacturer or operator information for decisions that depend on the real configuration.
+
+### Update or delete a profile
+
+Use **Edit** on a card to correct its details. If another tab changed the profile first, reload it and reconcile your changes. The API returns `409 vehicle_changed` for a stale version.
+
+Appearance changes clear outdated artwork. Updating performance assumptions or the display name does not require regenerating it. Deleting a profile clears its active selection and schedules its private image for cleanup.
+
+For server integrations, see [create and update vehicles](#garage-api) or the [aircraft API example](#aircraft-api-end-to-end-example).
+
+## Vehicle images and map markers {#vehicle-illustrations-phf-and-holiday-themes}
+
+The small icon on the map and the full garage picture serve different purposes. You can use a profile and its map marker without generating any artwork.
+
+### Map markers
+
+The marker is a transparent top-down vector icon based on the selected vehicle type and color. The small **A** identifies a chosen start. Only [GPS tracking](#transparent-map-markers-and-gps-position) shows a device position. The icon’s orientation depends on whether a heading is available.
+
+If a motorcycle shows as a car, choose **Edit**, fix the type, check the specifications and select **Use profile** again. Entering a model such as Z125 alone does not change the type.
+
+### Generate a private illustration
+
+Choose a theme and describe the appearance, then save the profile. Available themes include Original, Winter, Halloween, Autumn, Festive lights and Lunar New Year. Select **Generate image** and verify your identity when prompted. Select the finished picture for a larger view.
+
+> **One existing paid credit** is used once generation begins. Saving, selecting a theme, opening an existing image or using the map marker costs no credit. Free route and scene attempts do not fund image generation.
+
+Generated artwork uses GPT Image 2 and expires after 90 days. It cannot verify mechanical configuration, dimensions or safe installation of decorations.
+
+### When a picture is unavailable
+
+Probabilistic Harm Filtering (PHF) checks the description before generation and the output before delivery. A failed pre-generation check releases the paid reservation. Generation failure, a rejected output or a stale vehicle update after generation starts can still use the credit.
+
+If the description is rejected, revise it to focus on the vehicle. If the service is unavailable, check your [usage](#rate-limits-quotas-and-cost-controls) before trying again. For a private download, use [the authenticated image endpoint](#get-garage-vehicles-vehicle-id-image).
+
+## GPS & voice guidance {#transparent-map-markers-and-gps-position}
+
+Start with a matched route in the [planner](/dashboard) or [History](/dashboard#reports). **Guidance** opens a full-screen preview. Location tracking begins only when you select **Start guidance**.
+
+> **Before you travel** — review the proposed turns and final entrance while stationary. Follow posted signs and actual conditions. Stop somewhere safe before adjusting controls or planning a different route.
+
+### Preview the turns
+
+1. Open **Browse** in the route review. Find a street, a turn or a caution level. Select a section on the strip to inspect its line.
+2. Select **Guidance**. Use the arrows to step through turns or select the section number to jump directly to one.
+3. Choose **Play** to move the blue arrow or drag the slider to explore. **Follow** zooms in. **Overview** pauses playback and fits the route.
+
+Preview uses no scans or GPS. The percentage measures distance along the route. Playback gives each section a few seconds regardless of travel time. The marker labeled **A** always identifies your selected start.
+
+### Start GPS and read the map
+
+Select **Start guidance** and allow location access. Keep the planner visible in full screen. The device marker shows the latest position and its ring shows reported uncertainty. The icon can rotate if your device reports a heading.
+
+| Display | How to read it |
+| --- | --- |
+| Maneuver | Distance to the upcoming instruction and the current road. A numbered marker may show the next section. |
+| **Then** | Distance **from the next turn** to the one after it. Compact view may hide this line. |
+| Journey | Progress along the proposal, remaining distance and the current section’s [caution index](#road-color-and-severity-interpretation). Select the score to read its basis. |
+| Arrival estimate | Remaining distance at your current pace. It excludes traffic and future stops. It disappears if speed is unavailable or below 1.5 m/s. |
+
+Dragging the map, inspecting a section or choosing **Overview** pauses automatic centering. Choose **Recenter** to follow your position again. **Stop** ends tracking. **Return to preview** lets you explore without GPS.
+
+### Set up spoken directions {#voice-guidance}
+
+Open **Guidance settings** beside GPS status. Speech is optional. You can hear directions without granting microphone access.
+
+1. Under **Voice settings**, choose **Device voice** for browser speech or **GPT natural voice** for AI-generated audio. Select **Preview voice**.
+2. Choose a delivery style. **Advanced** describes the current road, previews closely spaced turns and gives earlier reminders at speed. **Atlas** and **Clear** give shorter cues.
+3. Enable **Spoken directions** for automatic prompts. Select **Repeat next step** to hear the latest distance or **Trip status** for remaining distance and time at your current pace.
+4. Use **Mute** to silence directions and end an active conversation.
+
+Prompts follow changes in distance and maneuver. Late cloud audio is discarded. When GPT speech fails, supported devices fall back to local speech. To retry GPT, preview the voice or change a voice setting. GPT speech uses separate service limits and consumes no scan credits.
+
+### Ask a question by voice
+
+**Listen only** is the default. To speak, choose **Enable microphone** and then start one of these modes on a supported browser. A saved preference never starts recording on its own.
+
+- **Voice command** listens once per tap. Try “repeat”, “trip status”, “overview”, “risk score”, “weather” or “mute”. Your browser may process audio online.
+- **Start live conversation** allows follow-up questions during guidance on a saved route, when available. Audio, proposed steps and progress go to OpenAI. The area forecast uses coordinates rounded to 0.05 degrees with MET Norway. Live mode shares this forecast with the assistant.
+
+Choose **End live conversation** to disconnect or **Disable microphone** to return to listening only. A call also ends after five minutes, when the position becomes unreliable or when you hide or exit the planner. Automatic announcements take priority.
+
+**Section risk** reads the score saved with your route. **Local weather** checks the area forecast. A new forecast does not recalculate that score.
+
+### Display and battery settings
+
+**Guidance settings** also controls miles or kilometers, compact view and **Keep awake**. A device can deny a wake lock to save battery. **Float** opens a separate directions window where supported. Keep the main planner visible. Installing the web app does not enable background GPS.
+
+### When guidance pauses {#gps-troubleshooting}
+
+| Symptom | What to do when stopped |
+| --- | --- |
+| Location unavailable | Check device location services and the browser’s location permission for this site. You can still use preview on a computer without GPS. |
+| Stale GPS or low accuracy | Wait for a fresh, accurate position. After 15 seconds without a usable update, cues pause and estimates clear. |
+| Map stopped following | Choose **Recenter**. Dragging the map pauses centering even while GPS is active. |
+| Screen locked or app switched | Return to full screen and tap **Resume GPS**. Use **Start guidance** if full screen closed. |
+| Off route | Cues pause. Check the actual road and signs. The planner does not invent a new route. |
+| No voice | Check **Spoken directions**, device volume and **Preview voice**. Try **Device voice** if cloud audio is unavailable. |
+
+With a recent, accurate fix, **Start a new draft here** stops tracking and uses that point as A. It keeps your destination and travel preferences, leaving out earlier notes and images. Review both pins before choosing **Plan route**. Preparing the draft is free.
+
+### Voice service details
+
+The signed-in browser uses `GET /api/route/voice` for availability and `POST /api/route/voice` for preview or saved-route speech. This browser service requires a session and CSRF protection for writes. It does not accept a developer Bearer key.
+
+GPT speech is limited to 12 requests per minute and 120 per hour per account, with additional service-wide caps. The server accepts fixed previews or text from your own saved route. Audio is delivered as `audio/mpeg` with `Cache-Control: no-store` and stays out of saved reports.
+
+## Plan a route {#car-route-workflow}
+
+A route connects two confirmed pins along mapped roads. Start with the [planner](/dashboard) to check the approach to a destination, compare options or review individual turns. For an assessment of conditions at one point, use the [scene scanner](#scene-scanner).
+
+### Set the start and destination
+
+Choose **Route**. Set **A** for your start and **B** for your destination. Use **Swap** to reverse them.
+
+- **Search** — type an address and choose the best matching result. A street match can be far from the building. Check the marker before continuing.
+- **Coordinates** — enter latitude first, then longitude, separated by a comma. For example, `40.7534788, -73.9808768`.
+- **Map** — select the pin button next to A or B and tap the map once. Drag a pin to refine it. For precision, move the map under the center target and choose **Set A here** or **Set B here**.
+- **Keyboard** — with placement active, use the arrow keys to move the map. Press **Enter** to confirm or **Escape** to cancel.
+- **Device location** — **Use my location** sets A after you grant permission. You can place either point manually without GPS.
+
+### Choose a preference and vehicle
+
+Set **Travel mode** to **Driving** or **Walking**. Start with **Balanced**, or choose a preference for estimated time, fewer turns, caution or fuel. In driving mode, open **Vehicle & notes** to choose a [garage profile](#garage-profiles-and-vehicle-types) or use the generic road profile.
+
+Describe a specific constraint, such as “Use the signed east entrance on Market Street.” Check the character counter. The 1,200-character budget includes pin details and image captions.
+
+### Check the entrance {#check-the-entrance}
+
+Use **Layers** to switch between Streets, Night and Satellite. Check that B is on the intended side of the road and close to the entrance. A search result for a building can point to its center. A suite number cannot identify a usable driveway.
+
+<figure class="walkthrough" id="entranceDemo">
+  <div class="sample-map">
+    <img src="/images/docs-entrance.svg" width="620" height="268" alt="Illustrative station map. The east entrance is beside a road to the right of the building, away from its center." loading="lazy">
+    <span class="sample-pin" aria-hidden="true">B</span>
+  </div>
+  <figcaption>
+    <strong>Where would you place B?</strong>
+    <div class="demo-choices" role="group" aria-label="Destination on the example map">
+      <button type="button" aria-pressed="true">Building center</button>
+      <button type="button" aria-pressed="false">East entrance</button>
+    </div>
+    <div class="demo-notes" aria-live="polite">
+      <p>The search result lands on the roof. It tells you which building to look for, but leaves the approach unclear.</p>
+      <p>The pin is now beside the east entrance. Confirm that this side is open and accessible to your vehicle before traveling.</p>
+    </div>
+  </figcaption>
+</figure>
+
+Open **Entrances & images** to inspect either pin. **Preview map atlas** shows the automatic views without spending a scan. If details are missing, attach up to two map captures or PNG/JPEG files of up to 10 MB each. A labeled site plan can clarify which gate you mean.
+
+| Control | When to use it |
+| --- | --- |
+| Thumbnail | Zoom in or remove a view. **Undo removal** restores the last removal until another attachment change. |
+| **Show on map** | Return to a captured map view while keeping the current pins. |
+| **Check pins** | A pin moved after capture. Check each view and replace any outdated image. |
+
+> **Check access independently.** Satellite imagery may be old. A mapped line cannot verify a turn restriction, private gate, clearance, closure or right of way.
+
+### Review and compare
+
+Select **Review** to check for unresolved addresses, overlapping pins, missing details and notes over the limit. Select a row to edit it. Review runs locally without a scan or a location request.
+
+- **Plan route** requests one proposal using your selected preference.
+- **Compare routes** requests up to four proposals for time, turns, modeled caution and fuel. Different preferences can return the same path. Each admitted attempt counts toward your [allowance](#free-access-and-usage-limits).
+
+The planner combines street and satellite views, corridor images and available weather with mapped road shapes. A solid line indicates a supported connection in the imported map. The final street sequence can differ from an initial model suggestion.
+
+### Read the proposed turns
+
+Select a colored section or use **Browse** to find a direction. Check the instruction and supporting evidence alongside the [modeled caution score](#road-color-and-severity-interpretation). Clicks near the line select sections. To move a pin, start pin placement explicitly.
+
+On a matched proposal, choose [Guidance → Play](#transparent-map-markers-and-gps-position) to preview the route without tracking your position. Your new route also appears in [History](/dashboard#reports) once saved.
+
+### If more context is needed {#route-needs-context}
+
+A `needs_context` result means the planner could not support a connected proposal. It saves no completed route report. Read the explanation and the usage message beside the planning controls.
+
+| Problem | Next step |
+| --- | --- |
+| Endpoint too far from a mapped road | Check the public approach. A point over 150 m from a supported endpoint can prevent alignment. |
+| No directed connection, detour or road mismatch | Review one-way roads, barriers and any named road in your notes. Move a pin only if that reflects your intended journey. |
+| Area too large or more than 60 sections | Try a shorter journey. Verify each part separately. |
+| Map service unavailable or timed out | Wait for coverage to recover. A tile download may retry once automatically without an extra scan. |
+
+An admitted free attempt still counts. Paid work uses a credit once billable processing has started. Keep the operation ID and any `alignment_failure.code` for support. A **new** request spends another attempt.
+
+## Reading route scores {#road-color-and-severity-interpretation}
+
+Each colored section has a modeled caution index from **0 to 100**. Higher values indicate more reason to review that section. A score is neither a crash probability nor a guarantee of safe passage.
+
+### Try a sample route {#sample-route}
+
+Select a section to see how distance and missing data affect the summary. These values are fictional. This example stays on your device and uses no scans.
+
+<div class="score-demo" id="scoreDemo">
+  <div class="score-title"><strong>Example journey</strong><span>1 km · 4 sections</span></div>
+  <div class="score-strip" role="group" aria-label="Inspect a section">
+    <button type="button" data-score="20" data-distance="400" aria-pressed="true" aria-label="Section 1, 400 meters, lower caution, 20"><span>20</span><small>400 m</small></button>
+    <button type="button" data-score="60" data-distance="200" aria-pressed="false" aria-label="Section 2, 200 meters, moderate caution, 60"><span>60</span><small>200 m</small></button>
+    <button type="button" data-score="80" data-distance="200" aria-pressed="false" aria-label="Section 3, 200 meters, elevated caution, 80"><span>80</span><small>200 m</small></button>
+    <button type="button" data-score="" data-distance="200" aria-pressed="false" aria-label="Section 4, 200 meters, score unknown"><span>—</span><small>200 m</small></button>
+  </div>
+  <div class="score-detail" aria-live="polite" aria-atomic="true">
+    <p><strong>1 · Lower (0–39)</strong> A straight approach with few mapped bends. This stretch contributes half of the scored distance.</p>
+    <p><strong>2 · Moderate (40–74)</strong> A bend near a crossing. Review visibility and the proposed maneuver.</p>
+    <p><strong>3 · Elevated (75–100)</strong> A sharp turn with limited context. This is the highest score along this journey.</p>
+    <p><strong>4 · Unknown (gray)</strong> This section has no valid score. Its length counts toward the journey but is excluded from the average.</p>
+  </div>
+  <div class="score-summary"><span>Average <strong>45</strong></span><span>Peak <strong>80</strong></span><span>Coverage <strong>80%</strong></span></div>
+</div>
+
+The average weights each score by its distance. Here, `(20 × 400 + 60 × 200 + 80 × 200) ÷ 800 = 45`. Only 800 of 1,000 meters have scores. Replacing the missing value with zero would misleadingly lower the average to 36.
+
+### Check the source of a score
+
+Select a section to read its rationale and `score_basis`. A number can appear even when an observation is missing.
+
+| Basis | Evidence used |
+| --- | --- |
+| `weather_estimate` | An area forecast for the relevant time. Actual lane grip can differ. |
+| `map_context` | Mapped features, the maneuver and available vehicle information. |
+| `illustrative_baseline` | A model estimate when observations are sparse. Check the stated gaps. |
+
+New approved sections carry an index. Older or unsupported sections can have an unknown score. In the [API summary](#what-the-response-provides), show `scored_distance_fraction` alongside `distance_weighted_score`. The field `illustrative_baseline_distance_fraction` describes how much of the route uses illustrative estimates.
+
+### How the section index is calculated
+
+In `section-components-v2` the model assigns five component values. QRoadScan rounds their weighted sum to produce `risk_score`. These weights describe a modeling choice. They have no calibration against accident rates.
+
+| Component | Weight | What the model considers |
+| --- | --- | --- |
+| Geometry | 25% | Bends and bending per kilometer |
+| Maneuver | 25% | Heading change and connection complexity |
+| Weather | 20% | Forecasts or an explicitly illustrative assumption |
+| Vehicle | 20% | Demands on the selected vehicle given available specifications |
+| Uncertainty | 10% | Missing or ambiguous evidence |
+
+### Labels and older reports
+
+Road shape and street labels come from separate map features. A nearby aligned label can supply a name marked `DERIVED_FROM_MAPPED_LABEL`. Where the name is ambiguous, you may see a road class instead. Saved reports keep their original labels and scoring version.
+
+The optional simulation layer changes the appearance of the ribbon. Turning it on or off leaves the route, weather and caution values unchanged. A simulation receipt describes its visual state and provides no evidence of road conditions.
 
 ## Motorcycle guidance
 
-Garage profiles now accept an optional boolean `specs.abs`. Leave it unspecified when unknown. Selecting No saves `false`; an empty selector omits the field. ABS is equipment context and does not prove traction. The route profile panel summarizes the motorcycle-specific focus, and the same structured focus reaches both visual planning and the mapped-section annotation pass.
+Save the vehicle as **Motorcycle** in [Your garage](/settings/user#garage). The route review can then consider exposure to wind, precipitation, temperature and surface uncertainty.
 
-Save a motorcycle as `motorcycle` so the garage icon and route context reflect two-wheel exposure. Engine displacement and mass are descriptive assumptions, not a complete handling or braking model. A motorcycle’s real behavior also depends on tires, loading, suspension, road surface, rider skill, maintenance, and conditions that the application does not measure.
+### Check the profile
 
-The model’s motorcycle context emphasizes wind exposure, precipitation, visibility, temperature, and uncertainty about surface grip. A weather forecast does not establish that a particular corner is dry, wet, icy, contaminated, or free of gravel. A low weather caution score is therefore not permission to select a particular lean angle, entry speed, following distance, or braking technique.
+Use the loaded mass and engine displacement you can verify. Set **ABS fitted** to Yes or No only if known. Leaving the selector blank omits `specs.abs` from the profile. Selecting No saves `false`.
 
-Use the satellite and street context to inspect a proposed entrance or intersection, but remember that imagery may be old. Small obstacles can be invisible, and a route image does not show whether a driver has yielded. If the model cannot support a street connection, the correct result is a request for more context, not a confident motorcycle shortcut.
+If a Kawasaki Z125 appears under the wrong vehicle type, the garage may offer a correction. Confirm the appropriate type and review the specifications before saving.
 
-For the Kawasaki Z125 example, distinguish the model description from the saved type. The garage can highlight that specific mismatch and offer a type correction. The user chooses whether to apply it; the application does not silently rewrite every manufacturer/model entry. After changing operating specifications, re-analyze a route when you need guidance to reflect the new profile.
+### Read a proposal
 
-## Trucks, 18-wheelers, and commercial loads
+Inspect the proposed turns and entrances in the [route planner](#car-route-workflow). Read the [score basis](#check-the-source-of-a-score) to distinguish forecast data from an illustrative assumption. Consider whether small obstacles, sight lines or surface changes could be absent from the imagery.
 
-Choose `specs.configuration` as `articulated` for a tractor/trailer combination or `rigid` for a rigid truck. The label “18-wheeler” never fills in dimensions, mass or axle count automatically. `length_m` describes the entire combination; `trailer_length_m` describes the trailer. The dashboard's expandable guidance panel lists relevant missing fields so you can update Garage before re-analysis. The prompts emphasize off-tracking, trailer swing, junction geometry, loading-site access, and the evidence needed to verify restrictions.
+A forecast for the area cannot establish grip in a particular bend. ABS status and model details do not establish braking distance. QRoadScan does not recommend speed, lean angle or braking inputs.
 
-Illustrative API profile, with deliberately explicit values rather than model-derived specifications:
+## Trucks and commercial loads {#trucks-18-wheelers-and-commercial-loads}
+
+Choose **Truck / 18-wheeler** for heavy road vehicles. The [truck dispatch demo](/demo/truck) shows how to review a turn and identify missing restriction data without running a live analysis.
+
+### Set the configuration
+
+Select **rigid** for a rigid truck or **articulated** for a tractor and trailer. “18-wheeler” is a label. The garage cannot infer a vehicle’s actual dimensions or axle count from it.
+
+- **Size** — use the overall loaded height and width. `length_m` covers the full combination. Enter trailer length separately.
+- **Weight** — use loaded gross mass and total combination axles. A tractor’s empty mass will understate a loaded combination.
+- **Turn geometry** — enter verified wheelbase, kingpin-to-axle distance, fifth-wheel offset and turning scenario radius when known. See [turn review](#articulated-truck-turn-review).
+- **Hazardous materials** — set the flag when known. It cannot encode a full manifest, regulated class, tunnel category or permit.
+
+For a car towing a trailer, use the **Car** profile with towing and trailer length instead.
+
+### Review the proposed approach
+
+Inspect turns, access points and unknowns in the result. Check bridge and overhead clearances, axle limits, seasonal restrictions, hazmat rules and site access independently. Shadows and perspective in satellite views can obscure obstacles. A connected road line cannot establish a swept path or certify clearance.
+
+### Example vehicle profile
+
+This [garage request](#post-garage-vehicles) illustrates the fields of a fictional combination. Use your operator’s verified values for an actual vehicle.
 
 ```json
 {
@@ -532,37 +837,45 @@ Illustrative API profile, with deliberately explicit values rather than model-de
 }
 ```
 
-These numbers are examples, not defaults or legal dimensions. Car profiles also accept overall dimensions, optional `towing`, and `trailer_length_m`, so a car towing a trailer can carry its own combination context without being mislabeled as a commercial truck.
+[Vehicle guidance](#post-garage-vehicles-vehicle-id-guidance) returns a `navigation_profile` with the profile label, supplied specifications, missing fields and vehicle-specific checks.
 
-`POST /api/v1/garage/vehicles/{id}/guidance` now includes `navigation_profile` alongside the existing checklist. It contains the profile label, supplied specifications, vehicle-specific focus, missing profile fields, instruction style and geometry policy. Aviation snapshots include the same field. Integrations can present these checks without making a model call; the actual route analysis and AI briefing continue to use their existing scoped endpoints.
+## Rail advisory {#train-and-rail-advisory}
 
-Use `truck` for an 18-wheeler or other heavy road vehicle. Enter the actual operating height, width, length, loaded mass, axle count, and hazmat status when known. A tractor’s brochure mass is not the same as the gross loaded combination mass. A nominal trailer length does not fully describe articulation or turning envelope.
+Select **Train** in the [garage](/settings/user#garage) to organize a rail vehicle or consist. Enter length, mass, rail gauge and traction type if known. Open the mode-specific checklist to review the information you supplied.
 
-The supplied dimensions become model context. They do not turn the imported road graph into a verified truck-restriction database. Bridge capacity, overhead clearance, seasonal load limits, axle restrictions, hazmat permissions, loading-zone rules, and turning clearance remain unknown unless independently verified from appropriate current sources.
+Compare the assumptions with operator records for loading gauge, axle load, track compatibility, electrical supply and overhead clearance. Diesel, electric, steam and hybrid traction each have their own operating requirements.
 
-The app should not certify clearance because a road looks wide in satellite imagery. Shadows, canopy, perspective, image age, and unmapped infrastructure can all make such an inference unreliable. A mapped road connection can be unsuitable for an articulated vehicle even when a car could use it. Treat a proposal’s restriction checks as items to verify with official signs, a truck-appropriate routing source, or the operator.
+> **Rail mode is advisory.** It supplies no movement authority, route setting, braking curve or turn-by-turn road guidance. Use authorized dispatch instructions, signals and railway procedures.
 
-Hazmat is a profile flag, not a complete dangerous-goods classification. The application does not receive a full manifest, regulated class, tunnel category, jurisdictional permit, or emergency-response plan through that boolean. Do not infer that a route is authorized for a particular cargo merely because `hazmat` was set to `true` and an analysis completed.
+## Prepare an aircraft briefing {#aircraft-briefing-workflow}
 
-## Train and rail advisory
+Use [Aircraft briefing](/aircraft) to compare weather, reported traffic and fuel assumptions for a scenario. Explore the [aircraft demo](/demo/aircraft) for a fictional example, including missing data.
 
-Use `train` for a rail vehicle or consist. Length, mass, rail gauge, and traction type help organize the advisory context. They do not establish the actual track gauge, axle-load limit, loading gauge, electrical compatibility, or braking rules along a railway.
+> **For planning review only.** QRoadScan provides no ATC clearance, certified navigation, traffic separation, collision avoidance or flight authorization. Use approved sources, procedures and qualified judgment for operational decisions.
 
-Rail mode provides an advisory checklist rather than road turn-by-turn navigation. Dispatcher authority, signals, switches, track possession, electrification, and railway operating procedures require official information and qualified operating decisions. A road map or aerial image cannot issue movement authority or prove that a switch is aligned for a train.
+### Set up the corridor
 
-Electric traction requires appropriate verification of supply, clearance, and operating procedures. Diesel, steam, and hybrid traction have their own operator requirements. The app does not choose a braking curve, authorize passing a signal, or infer that track is unoccupied from an image or an absent public feed. The rail advisory API returns the vehicle’s scope and checklist so an integration can present those limits with the data.
+1. [Save an aircraft](#helicopter-and-fixed-wing-profiles) and select it under **Garage aircraft**.
+2. Enter departure and arrival ICAO station codes. Enter the start and destination coordinates separately. Confirm both pairs manually. The app checks code syntax without verifying the station against your coordinates.
+3. Enter **Scenario altitude (ft)** and **Usable fuel** in the unit saved with the aircraft. The line between the two points represents a direct corridor for comparison.
+4. Choose **Refresh weather & traffic**. Check the time and availability of each source before reading the summary.
 
-## Aircraft briefing workflow
+### Read each panel independently
 
-Create a correctly typed aircraft profile before opening the aircraft workspace. Enter only performance assumptions you can substantiate for your scenario. The application deliberately does not invent cruise TAS, burn, usable fuel capacity, or reserve from a model name. A registration or ICAO type label is not a performance table.
+| Panel | Check first |
+| --- | --- |
+| [METAR & TAF](#airport-weather-metar-and-taf) | Station identity, observation time, issue time and forecast validity |
+| [Winds aloft](#winds-aloft-jet-stream-context-and-units) | Pressure level, forecast time and coverage at start, midpoint and destination |
+| [Reported traffic](#opensky-traffic-coverage-and-failures) | Limited area around the start point and age of each position |
+| [Fuel & wind scenario](#fuel-and-wind-scenario-arithmetic) | Declared units, missing inputs and excluded phases of flight |
 
-Provide departure and arrival airport codes and coordinates separately. Codes are syntax-checked, but code-to-coordinate matching is not verified. Confirm that both inputs represent your intended locations. The map’s dashed line is a direct geographic corridor. It is not a filed flight plan, an airway clearance, a terrain-clear route, a recommended altitude, or an approved track through controlled airspace.
+For example, a recent METAR can appear beside an unavailable traffic feed. Keep both statuses visible. Missing traffic says nothing about whether the airspace is clear.
 
-Choose a scenario altitude and enter usable fuel in the unit saved with the aircraft. Refresh weather and traffic, then inspect the individual provider statuses. A successful HTTP response can contain an unavailable traffic feed and available weather feeds. Do not replace those independent status fields with one green “everything is safe” badge.
+### Refresh or request a review
 
-The optional AI review receives the same snapshot and explicit assumptions. It can summarize airport weather, wind samples, surveillance gaps, fuel arithmetic, and questions to verify with the pilot, dispatcher, or official briefing. It must not issue takeoff/landing clearances, separation instructions, movement commands, regulatory fuel approval, or a go/no-go decision. No connection to an autopilot, flight-control system, radio transmitter, or certified avionics is provided.
+**Start 2-min monitor** repeats the refresh at two-minute intervals. It stops when you change the inputs, hide the page or choose **Stop**. Each refresh counts toward the [evidence budget](#rate-limits-quotas-and-cost-controls).
 
-Monitoring is a user-started refresh at two-minute intervals. It stops when inputs change, the page is hidden, or the user stops it. It is not a real-time traffic service. The UI removes stale surveillance positions and clears previous scenario figures when you change the inputs, so old calculations are not silently presented as current results for a new aircraft or corridor.
+**AI briefing review** refreshes the evidence and summarizes assumptions, gaps and questions to verify. It has a separate daily limit. To build a server integration, use the [aircraft API example](#aircraft-api-end-to-end-example).
 
 ## Helicopter and fixed-wing profiles
 
@@ -588,120 +901,205 @@ This is an illustrative scenario, not a real aircraft's performance data. Helico
 
 Fixed-wing prompts instead focus on runway/performance, crosswind and alternate questions. In either category, use appropriate nearby weather-station codes separately from the actual endpoint coordinates, and confirm their relevance. Traffic remains a limited-area OpenSky snapshot. This update does not add ATC commands, hover navigation, aircraft control or certified aviation routing.
 
-## Airport weather: METAR and TAF
+## Read METAR and TAF {#airport-weather-metar-and-taf}
 
-Airport weather is requested from NOAA Aviation Weather Center. A METAR is an airport observation with an observation time. A TAF is an airport forecast with an issue time and validity interval. The interface preserves the raw report text so a qualified reader can compare the AI interpretation with the source.
+The [aircraft briefing](/aircraft) requests reports from the NOAA Aviation Weather Center. Each product has its own timestamp. Read the product name, station and time together.
 
-A station’s weather does not establish conditions at every point between airports. Terrain, local precipitation, cloud, wind, and visibility can vary substantially away from the reporting station. The application does not treat a clear airport report as proof that a mountain corridor or an entire flight path is clear.
-
-Check issue and validity times. A record can be present but stale, outside its validity interval, or missing a trustworthy timestamp. Missing stations are reported explicitly. If only one product or one station is current, the overall airport weather can be partial. Do not silently substitute a prior successful result and label it fresh.
-
-The current briefing does not supply a complete official aviation weather package. NOTAMs, approved charts, terrain, airspace restrictions, icing analysis, turbulence analysis, and convective-avoidance products are not established by these METAR/TAF and pressure-wind calls. Obtain the appropriate current official briefing and operational information separately.
-
-## Winds aloft, jet-stream context, and units
-
-Open-Meteo provides forecast winds at pressure levels near the requested scenario altitude. The application samples the start, midpoint, and destination corridor locations. Coordinates are rounded for weather queries; the output states the sample point, forecast time, pressure level, and approximate standard pressure altitude.
-
-A pressure level is not the same as an exact geometric height above terrain. Atmospheric conditions and local elevation affect that relationship. A value shown near the requested altitude should therefore be read as a model sample at a named pressure level, not a measured wind at the aircraft’s exact flight level or height above the ground.
-
-Wind direction is reported as the direction the wind comes from. This matters when interpreting headwind and crosswind components. Winds from opposite directions must not be compared as if both were directions of travel. The deterministic scenario calculation uses vector components and the corridor’s true course; it does not issue a magnetic heading command.
-
-The 250 hPa samples provide upper-air context relevant to discussions of strong upper-level flow. They do not map the complete jet axis, diagnose turbulence, predict clear-air turbulence along a flight, or establish a safe passage around weather. A strong wind sample is evidence of a model wind value at that pressure and time, not a complete aviation hazard product.
-
-Units are explicit: scenario altitude is feet; aircraft TAS and modeled wind speeds are knots; geographic distance is nautical miles; time is hours or minutes as labeled. Provider wind units are validated before arithmetic. An integration should retain units in its own UI and storage rather than inferring them from a numeric field name alone.
-
-## Fuel and wind scenario arithmetic
-
-The fuel scenario is deterministic arithmetic, separate from the model’s commentary. It uses user-supplied TAS, cruise burn, usable fuel, declared usable capacity, fuel unit, and scenario reserve. The direct corridor is split into two geographic legs, and the endpoint wind components are averaged for each leg. An unsolvable wind triangle or unsuitable groundspeed produces an incomplete result rather than an invented travel time.
-
-The calculation uses constant TAS and burn. It does not add taxi, takeoff, climb, descent, approach, alternates, holding, terrain routing, airspace detours, performance changes with weight, or other operating allowances. The weather samples refer to the current forecast hour, not a time-marched forecast at every expected point of passage. These assumptions can materially change a real trip’s fuel requirement.
-
-Fuel quantities remain in the saved unit: `gal`, `l`, or `kg`. Burn per hour must use that same unit. The application does not silently convert gallons to kilograms or invent a fuel density. If you change the unit in the profile, verify every associated quantity yourself. The data validation ensures consistent types and bounds, not that you have converted a real aircraft’s figures correctly.
-
-The reserve entered by the user is a scenario assumption, not a regulatory minimum or approval. A positive scenario margin does not certify legal or adequate fuel. A negative margin indicates that the stated simple scenario falls below the entered reserve; it is an item to verify, not an automated flight command. Missing required inputs, fuel above declared capacity, or a corridor too short for useful trip estimates leaves fuel figures incomplete.
-
-## OpenSky traffic, coverage, and failures
-
-OpenSky Network supplies crowdsourced aircraft state vectors when its API is reachable. The application requests a limited geographic box around the start/monitoring point rather than a worldwide feed. The response includes the box bounds and source snapshot time. It is not a corridor-wide surveillance guarantee.
-
-The normalized output can include ICAO24, callsign, position, reported barometric and geometric altitude, groundspeed, track, vertical rate, position time, and last contact. These references are not interchangeable. Barometric altitude should not be casually substituted for geometric height, and track is not necessarily the aircraft’s heading. The UI labels reported values instead of treating them as certified onboard measurements.
-
-Old or invalid positions are filtered. Stale cached snapshots are withheld, and the browser removes positions that age beyond its display threshold. An empty array means no supported positions were available in that response; it does not mean the airspace is clear. Coverage can be limited by receivers, geography, transmitter behavior, filtering, provider delays, and outages.
-
-Anonymous OpenSky access has limited upstream capacity. The deployment applies a daily global budget and a short shared cache. Optional OAuth client credentials can be configured securely by the operator. OAuth may change authentication and quotas; it does not guarantee network reachability or service availability. During testing, the endpoint timed out from Cloudflare even when a workspace request succeeded, so the production UI correctly reported traffic unavailable.
-
-An aircraft integration must preserve `status`, snapshot time, coverage text, and failure information. Do not animate invented aircraft during an outage to make the map appear populated. Do not infer that a highlighted aircraft is your physical ownship unless you have independently established its identifier. QRoadScan provides no TCAS substitute, ADS-B In certification, conflict detection, separation service, or ATC authority.
-
-## RainViewer controls and basemap troubleshooting
-
-On phones and devices using browser data saving, the route planner starts with radar off. Select **RainViewer** to load weather imagery. In mobile fullscreen, open **Layers** to change the basemap or radar settings.
-
-RainViewer is a precipitation overlay, independent of the basemap and the aircraft traffic feed. Use Play to cycle through the available recent frames. Stop holds the current frame. Moving the frame slider stops playback so your selection stays put. Turning off radar or hiding/leaving the page also stops the animation.
-
-A transparent radar tile can mean no detected precipitation in that tile, incomplete coverage, or another source limitation. It does not establish an absence of all weather hazards. Precipitation imagery does not provide aircraft icing clearance, turbulence avoidance, road grip, or a safety forecast for a particular street.
-
-The basemap uses hosted OpenStreetMap tiles with attribution. Those servers require a legitimate application referrer and compliance with their usage policy. The aircraft and road maps set a map-specific cross-origin referrer policy so the provider receives the site origin without a private page path. The application does not disguise itself as another site or proxy around a provider block.
-
-If you see a tile reading “403 Access blocked,” refresh the page so the latest map code is loaded, then check the actual map request and referrer in your browser’s developer tools. A network or provider block can also occur independently of radar. Keep required attribution visible. Do not bulk-download or prefetch tile regions, and use an appropriate hosted or licensed service when application scale exceeds a public provider’s intended use.
-
-
-## Authentication, permissions, and key lifecycle
-
-Every versioned request sends `Authorization: Bearer …`. A browser session cookie is not a substitute. The server hashes API-key material for lookup and checks revocation and expiry. A missing, malformed, revoked, or expired token returns `401`. An authenticated key that lacks a required permission returns `403 insufficient_scope` and identifies the missing scope.
-
-| Scope | Purpose |
-| --- | --- |
-| `account:read` | Read account plan, status, and credits. |
-| `scans:read` | List and retrieve owned scene or visual-route reports. |
-| `scans:write` | Submit metered scene scans. |
-| `routes:write` | Search route endpoints, preview automatic imagery, and submit visual road analyses. |
-| `garage:read` | Read garage profiles, marker SVGs, and mode advisory checklists. |
-| `garage:write` | Create, replace, delete, or activate owned vehicle profiles. |
-| `images:read` | Retrieve owned generated PNG illustrations. |
-| `images:write` | Request a metered, PHF-gated illustration. |
-| `aviation:read` | Read aviation configuration and request advisory evidence snapshots. |
-| `aviation:review` | Request an AI review of a refreshed aviation snapshot. |
-| `operations:read` | Inspect owned metered-operation status and resource links. |
-
-Read-only keys are suitable for dashboards that retrieve existing resources and advisory snapshots without changing garage profiles or generating art. Road planner keys include road analysis permissions while avoiding image generation and aircraft AI review. Full user API keys include the currently supported user API scopes. None of these presets grants browser administrator privileges.
-
-Existing keys retain their former user-level capabilities when scopes are introduced. For backward compatibility, omitting scopes in the authenticated key-creation request retains the full user scope set. The Settings interface sends an explicit preset; new integrations should do the same through that managed UI. Review and rotate legacy broad keys when you can narrow their permissions.
-
-Use a separate key for each integration or environment. Give it a meaningful name, an appropriate expiry, and only the required permissions. A development script that reads reports does not need permission to spend image credits. Revoke a compromised key immediately. Recreating a key is safer than trying to recover a secret that may have entered logs or a public bundle.
-
-## Endpoint reference and response shapes
-
-All paths in this table are relative to the production origin. Unless noted otherwise, requests with a body use `Content-Type: application/json`. Resource ownership is enforced independently of scopes: a key with `garage:read` cannot read another account’s vehicle by guessing its UUID.
-
-| Method and path | Required scope | Main result |
+| Product | What it describes | Time to check |
 | --- | --- | --- |
-| `GET /api/v1/capabilities` | Valid key | Feature and quota discovery. |
-| `GET /api/v1/key` | Valid key | Current key metadata and scopes. |
-| `GET /api/v1/account` | `account:read` | Plan, status, available credits. |
-| `POST /api/v1/scans` | `scans:write` | Metered scene report and operation ID. |
-| `POST /api/v1/route/geocode` | `routes:write` | Candidate places with precision/source labels. |
-| `POST /api/v1/route/atlas` | `routes:write` | Automatic imagery manifest and warnings, without a route-model analysis. |
-| `POST /api/v1/route/analyze` | `routes:write` | Metered visual proposal; admitted provider-consuming attempts use one credit. |
-| `GET /api/v1/reports` | `scans:read` | Paginated owned report metadata. |
-| `GET /api/v1/reports/{id}` | `scans:read` | An owned, unexpired encrypted-at-rest report. |
-| `GET /api/v1/operations/{id}` | `operations:read` | Reserved/completed/refunded/failed state, credit settlement, and resource link. |
-| `GET /api/v1/garage/vehicles` | `garage:read` | Owned vehicles and active vehicle ID. |
-| `POST /api/v1/garage/vehicles` | `garage:write` | A new owned vehicle profile. |
-| `GET /api/v1/garage/vehicles/{id}` | `garage:read` | Current profile and version. |
-| `PUT /api/v1/garage/vehicles/{id}` | `garage:write` | Version-checked profile replacement. |
-| `DELETE /api/v1/garage/vehicles/{id}` | `garage:write` | Logical deletion and cleanup scheduling. |
-| `PUT /api/v1/garage/active` | `garage:write` | Active vehicle selection or clearing. |
-| `GET /api/v1/garage/vehicles/{id}/marker` | `garage:read` | Transparent type/color SVG; no model credit. |
-| `GET /api/v1/garage/vehicles/{id}/image` | `images:read` | Current private generated PNG. |
-| `POST /api/v1/garage/vehicles/{id}/image` | `images:write` | PHF-gated GPT Image 2 result; one credit on success. |
-| `POST /api/v1/garage/vehicles/{id}/guidance` | `garage:read` | Mode-specific checklist and optional area weather. |
-| `GET /api/v1/aviation/config` | `aviation:read` | Provider and advisory configuration. |
-| `POST /api/v1/aviation/snapshot` | `aviation:read` | Traffic/weather/wind/fuel evidence snapshot. |
-| `POST /api/v1/aviation/briefing` | `aviation:review` | Refreshed snapshot plus bounded AI review. |
+| METAR | An observation at an airport or reporting station | Observation time |
+| TAF | A terminal forecast for the station | Issue time and validity interval |
 
-The garage list retains its established `{vehicles, active_vehicle_id}` response. A single profile is a profile object, not a generic list envelope. The new reports collection uses `{data, pagination, meta}` because it can grow over time. Binary image and marker endpoints return image bodies rather than JSON. Check response status and content type before deciding how to parse a response.
+### Check the station and time
+
+1. Match each station identifier to the intended departure or arrival. A nearby station may be some distance from your actual coordinates.
+2. Read the raw report and the time shown by the app. A present but stale report cannot establish current conditions.
+3. Keep missing products explicit. An arrival TAF cannot fill the gap left by a missing departure METAR.
+
+Weather at the station can differ from conditions along the corridor. The briefing does not replace an official weather package, NOTAMs, approved charts, terrain and airspace checks, or icing, turbulence and convective weather analysis.
+
+## Winds aloft and units {#winds-aloft-jet-stream-context-and-units}
+
+QRoadScan requests Open-Meteo forecast winds at the start, midpoint and destination. The app selects a pressure level near the scenario altitude and shows the forecast time.
+
+### Read the levels
+
+Pressure levels represent a modeled slice of the atmosphere. Their height varies with conditions and elevation. A sample near your scenario altitude cannot verify the wind at an exact height above terrain.
+
+The separate **250 hPa** sample gives upper-air context. It cannot identify the full jet axis, forecast turbulence at a particular location or select an operating altitude. The three corridor samples do not describe every point in between.
+
+### Keep units consistent
+
+| Quantity | Unit or convention |
+| --- | --- |
+| Scenario altitude | Feet |
+| True airspeed (TAS), wind and modeled groundspeed | Knots |
+| Wind direction | Direction the wind comes **from** |
+| Geographic distance | Nautical miles |
+| Time | Hours or minutes as labeled |
+
+A direction of 270° describes wind **from** the west. Wind components are calculated relative to each leg of the [fuel and wind scenario](#fuel-and-wind-scenario-arithmetic).
+
+## Fuel and wind scenarios {#fuel-and-wind-scenario-arithmetic}
+
+The briefing estimates a constant-speed cruise scenario from your saved assumptions. The calculation is independent of any AI commentary. A favorable result cannot determine whether a flight is feasible.
+
+### How the calculation works
+
+The direct corridor has two legs split at the midpoint. For each leg the app uses the neighboring wind samples and true airspeed to estimate groundspeed. It divides distance by groundspeed and adds the two leg times.
+
+| Result | Calculation |
+| --- | --- |
+| Trip fuel | Cruise burn per hour × modeled hours |
+| Remaining fuel | Usable fuel entered for this scenario − trip fuel |
+| Scenario reserve | Cruise burn per hour × reserve minutes ÷ 60 |
+| Reserve margin | Remaining fuel − scenario reserve |
+
+For a fictional example with 2 modeled hours, 10 units per hour, 35 usable units and a 30-minute reserve, trip fuel is 20, remaining fuel is 15 and the scenario reserve is 5. The resulting margin is 10 units. These numbers demonstrate the arithmetic only.
+
+### Why fields can be blank
+
+Check your [aircraft profile](#helicopter-and-fixed-wing-profiles) for TAS, burn, capacity, fuel unit and reserve. Usable fuel must be within capacity. Use one unit throughout, either gallons (`gal`), liters (`l`) or kilograms (`kg`). Changing the label cannot convert a volume to mass.
+
+Missing wind samples, an unsuitable wind calculation or a corridor shorter than one nautical mile can prevent a time estimate. Time may be present even if fuel inputs are incomplete. For an API client, check `fuel_complete` before displaying a fuel margin.
+
+### What the scenario leaves out
+
+The calculation excludes taxi, takeoff, climb, descent, approach, alternates, holding, terrain and airspace detours, performance changes and other operational allowances. Helicopter scenarios also exclude hover, rotor start, ground running, site reconnaissance and landing maneuvers. The entered reserve is a scenario assumption and carries no regulatory approval.
+
+## OpenSky traffic coverage {#opensky-traffic-coverage-and-failures}
+
+**An empty map does not mean clear airspace.** The OpenSky Network supplies crowdsourced reports for a limited area around the start point. The feed can miss aircraft or be delayed, even when it is available.
+
+### Check the coverage
+
+The query uses a rounded start position and a box extending up to 1° in latitude and 1.5° in longitude on each side. It can show up to 100 filtered positions. Check whether the area you care about is inside the reported bounds.
+
+The table can include a callsign, ICAO24 identifier, position age, groundspeed, track and altitude. A marker matching a stored identifier is insufficient to confirm your physical position. Barometric and geometric altitude use different references.
+
+### Read the provider status
+
+- **Available, with reports** — check the source snapshot time and individual position ages. Old and invalid positions are filtered.
+- **Available, no reports** — no supported positions appeared in this response. Receiver coverage and upstream filters still apply.
+- **Unavailable** — the source may be stale, unreachable or at its quota. Weather may still load independently. Refresh within the [service limits](#rate-limits-quotas-and-cost-controls).
+
+When building an [aircraft integration](#aircraft-api-end-to-end-example), display `status`, the source timestamp, coverage text and failure reason. Remove stale positions. Never substitute invented traffic during an outage.
+
+## Weather radar and maps {#rainviewer-controls-and-basemap-troubleshooting}
+
+Open **Layers** in the [planner](/dashboard) to switch between Streets, Night and Satellite. RainViewer adds recent precipitation imagery over the map. On phones and with browser data saving, radar starts off.
+
+### Review recent precipitation
+
+1. Enable **RainViewer radar** and wait for the frame time.
+2. Choose **Play** to cycle through recent frames. **Stop** holds the current one. Moving the frame slider also stops playback.
+3. Try **Regional view** to see a wider area. Return to the route and check the selected frame time again.
+
+A transparent tile can mean no detected precipitation or missing coverage. The imagery cannot establish grip on a lane, aviation icing, turbulence or safe travel conditions. Changing a radar frame leaves your [saved route score](#road-color-and-severity-interpretation) unchanged.
+
+### When the map is blank
+
+| What you see | What to check |
+| --- | --- |
+| Streets loaded but no radar | Enable radar, check its status and frame time, then try a wider view. Coverage can vary by region. |
+| Radar loads but streets are missing | Change the basemap. The underlying tiles use a separate provider. |
+| A tile says “403 Access blocked” | Save any inputs you need before refreshing. A provider or network may be blocking tiles. If it persists, report which layer and region failed. |
+| Aircraft traffic is missing | Check [OpenSky coverage](#opensky-traffic-coverage-and-failures). RainViewer and aircraft positions come from different services. |
+
+For map integrations, retain provider attribution and follow each tile service’s usage policy. OpenStreetMap requires an appropriate application referrer.
+
+## API keys and permissions {#authentication-permissions-and-key-lifecycle}
+
+Use a different QRoadScan key for each integration and environment. If you only use the browser planner, you do not need an API key. Browser [security keys](#browser-sessions-csrf-and-security-keys) are for signing in.
+
+### Choose the right preset
+
+Open [Settings → API access](/settings/user#apiAccess). Name the key, set its lifetime and choose a preset. Select **Create API key** and verify your identity if prompted. Copy the secret once into your server’s secret store.
+
+| Preset | Useful for |
+| --- | --- |
+| Read-only | Account and report reads, garage and image reads, aircraft evidence and operation status |
+| Road planner | The read permissions for account, scans, garage, aircraft evidence and operations, plus scene scans and route work |
+| Full user API | All user-level permissions below, including garage changes, illustrations and aircraft AI review |
+
+No preset grants administrative rights, browser password changes or security-key management.
+
+### Check the required scope
+
+Send the key as a Bearer token on every request. A valid key can always read [its own metadata](#get-key) and [capabilities](#get-capabilities). Compare `scopes` with the permission beside the endpoint.
+
+| Scope | Allows |
+| --- | --- |
+| `account:read` | [Read the balance](#get-account), plan and status |
+| `scans:read` | [List reports](#get-reports) and read saved scenes or routes |
+| `scans:write` | [Submit a scene scan](#post-scans) |
+| `routes:write` | Find addresses, preview map imagery and [create routes](#post-routes) |
+| `garage:read` | Read profiles, download map markers and request vehicle guidance |
+| `garage:write` | [Create](#post-garage-vehicles), replace, delete or activate a vehicle |
+| `images:read` | [Download a private illustration](#get-garage-vehicles-vehicle-id-image) |
+| `images:write` | Request [image generation](#post-garage-vehicles-vehicle-id-image) |
+| `aviation:read` | Read aviation configuration and [request snapshots](#post-aviation-snapshot) |
+| `aviation:review` | Request an [AI briefing review](#post-aviation-briefing) |
+| `operations:read` | [Inspect operation status](#get-operations-operation-id) and resource links |
+
+### Rotate or revoke a key
+
+For a planned rotation, finish or record pending operations first. Create the replacement, test [GET /api/v1/key](#get-key) from your server and update the integration. Revoke the old key in **API access**. A password change does not revoke all developer credentials.
+
+If you suspect exposure, revoke the affected key immediately. Issue a new one and remove the exposed value from logs or bundles. Check the [recovery guide](#operation-status-and-idempotent-recovery) before resending any metered work with a different key.
+
+### Why authentication fails
+
+- **401** — check for a missing, malformed, expired or revoked token. A browser cookie cannot authenticate a versioned request.
+- **403 insufficient_scope** — the server recognized the credential but needs another permission. Check `required_scope`. Existing keys can have different permissions from today’s presets.
+
+## Response formats {#endpoint-reference-and-response-shapes}
+
+Read the HTTP status and `Content-Type` before parsing a body. The [API reference](#endpoint-reference) lists each operation’s permission, inputs and documented response codes. A key can only retrieve resources belonging to its own account.
+
+### Single resources
+
+[Key metadata](#get-key), [account balance](#get-account) and [one vehicle](#get-garage-vehicles-vehicle-id) return JSON objects directly. Read the fields at the top level. For example, this abbreviated key response shows a client with permission to read account information.
+
+```json
+{
+  "id": "example-key-id",
+  "scopes": ["account:read"],
+  "expires_at": null
+}
+```
+
+### Lists and cursors
+
+[Garage vehicles](#get-garage-vehicles) returns `vehicles` and `active_vehicle_id`. The [reports collection](#get-reports) uses `data`, `pagination` and `meta`. Here is an illustrative last page.
+
+```json
+{
+  "data": [
+    {"report_id": 42, "operation_kind": "route", "created_at": 1767225600, "url": "/api/v1/reports/42"}
+  ],
+  "pagination": {"limit": 20, "has_more": false, "next_cursor": null},
+  "meta": {"request_id": "6d964d72-fb8f-4aec-b518-d7fb10804032"}
+}
+```
+
+When `has_more` is true, send the returned `next_cursor` unchanged. See [pagination examples](#reports-and-signed-pagination).
+
+### Successful requests with incomplete results
+
+- [Route creation](#post-routes) can return `needs_context`. Check `status` before rendering `route_geojson` or showing directions.
+- An [aircraft snapshot](#post-aviation-snapshot) can include current weather and an unavailable traffic source. Display the timestamp and status of each source separately.
+- A [pending operation](#get-operations-operation-id) can have `resource: null`. Wait for the suggested interval and check its state.
+
+### Images and errors
+
+[Map markers](#get-garage-vehicles-vehicle-id-marker) return SVG. [Illustrations](#get-garage-vehicles-vehicle-id-image) return private PNGs. Check success before writing bytes to disk. If the request fails, read the [problem response](#errors-request-ids-and-retries) and retain the request ID for support.
 
 ## Create and update vehicles through the API
+
+Use [garage profiles](#garage-profiles-and-vehicle-types) for reusable specifications. The [garage API](#api-vehicles-and-images) lets you list, add, activate, edit and remove your own profiles.
+
+### Create a profile {#garage-api}
 
 Use a Full user API key or another key with `garage:write` for the write examples in this section. A Read-only key is intentionally denied. The following request creates an illustrative car profile. Replace the example values with your own verified information. `name` and `kind` are required; optional text fields can be omitted. Unsupported specification fields for the chosen kind are rejected instead of silently stored.
 
@@ -1029,24 +1427,53 @@ curl --fail-with-body --silent --show-error \
 
 Report access checks ownership, completion state, and retention. A guessed identifier does not grant access. Reports older than the supported retention period can become unavailable. Preserve the distinction between your own cached copy and a fresh server retrieval, and apply your own privacy and retention policy if you store copies externally.
 
-## Operation status and idempotent recovery
+## Recover an interrupted request {#operation-status-and-idempotent-recovery}
 
-New metered responses include an `operation_id`. Use `operations:read` to inspect the status when that identifier is available. Operation status is metadata about the work and credit state; it is not another model call.
+A timeout tells you the client stopped waiting. The server may still finish the work. Start by checking what you know about the original request.
+
+### Keep the identifiers separate
+
+| Identifier | Set by | Use |
+| --- | --- | --- |
+| `Idempotency-Key` | Your client, before sending | Identify one metered job across retries with the same API key |
+| `operation_id` | QRoadScan | Check the job and its credit settlement |
+| `report_id` | QRoadScan | Read a completed scene or route report |
+| `X-Request-ID` | QRoadScan, per HTTP exchange | Reference a specific exchange when asking for support |
+
+A UUID works for all metered endpoints. Route and scene keys accept 16–128 characters, starting with a letter or digit and continuing with letters, digits, `.`, `_`, `:` or `-`. Image generation accepts 16–100 letters, digits, underscores or hyphens.
+
+### If you have the operation ID
+
+Use [GET /api/v1/operations/{operation_id}](#get-operations-operation-id) with `operations:read`. Set `OPERATION_ID` to the returned UUID. Checking status uses no scan.
 
 ```bash
-export OPERATION_ID='OPERATION_UUID_FROM_RESPONSE'
 curl --fail-with-body --silent --show-error \
-  "$QRS_BASE/api/v1/operations/$OPERATION_ID" \
+  "https://ride.qroadscan.com/api/v1/operations/$OPERATION_ID" \
   -H "Authorization: Bearer $QRS_API_KEY"
 ```
 
-`reserved` means the operation has reserved a credit and has not reached a settled terminal state. It does not mean the model is at a specific percentage. Respect `poll_after_seconds` rather than polling continuously. `completed` means settlement finished; the response can include a result resource link. `refunded` means the operation stopped before billable work and did not consume the paid reservation. `failed` means no result resource was produced after billable work started, so the admitted paid credit or free attempt remains consumed.
+| Status | What happened | What to do |
+| --- | --- | --- |
+| `reserved` | Work has a reservation and is still unsettled | Wait at least `poll_after_seconds` before checking again. |
+| `completed` | Work settled successfully | Follow `resource.url` with the required read permission. |
+| `refunded` | Work stopped before the billable stage | Check the latest balance. Admitted free attempts can still count. |
+| `failed` | Work failed after billable processing began | Review the reason and usage. No completed resource is available. |
 
-A status resource does not reveal another user’s operation. The server checks the owning account. A result link also does not bypass the scope required to retrieve the actual report or PNG. A key with operation-status permission alone does not automatically gain all report or image contents.
+A status read only covers operations you own. Reading the result needs `scans:read` for reports or `images:read` for private PNGs.
 
-Use a fresh idempotency key for every genuinely new metered operation. Store the key together with the original request body before sending it. When retrying a transport failure, reuse the exact original body and key. Do not reuse a key across different operation kinds or different intended jobs. The key is an operation identity, not permission to swap the inputs after submission.
+### If the whole response was lost
 
-A request can finish after a client disconnects. If you lost the entire response and do not have an operation ID, retry the same request identity rather than inventing another job. A completed replay should not reserve or debit again. A conflicting or still-processing reservation can return 409. Read the original error and operation state before deciding whether the next action is to wait, correct an input, or create a new logical request.
+1. Look for the result in [recent reports](#reports-and-signed-pagination) or your garage.
+2. If the outcome is still unknown, retry the **same endpoint, API key, body and idempotency key** after a short delay. An operation that never reached the server can start on this attempt.
+3. A completed scan or route replay returns `Idempotent-Replay: true` without another debit. A `409` can indicate work in progress, a failed operation or a conflicting key. Wait or investigate before doing anything else.
+
+Do not rotate the API key as a recovery step. A different credential can create a separate operation. Never reuse the old idempotency key for edited pins or a different objective.
+
+### If the route needs more context
+
+For `200` with `status: needs_context`, stop retrying. The planner returned no completed report. Show the supplied explanation and any alignment code. A request after adjusting the pins or evidence is **new work** and needs a new key and attempt.
+
+Use the [complete route clients](#complete-route-integration-examples) to see how to persist the key and request body together.
 
 ## Aircraft API end-to-end example
 
@@ -1743,9 +2170,13 @@ print('Available credits:', account['api_credits'])
 
 Binary endpoints need a separate download path in your client. Check the HTTP status and `Content-Type`, then write authorized bytes to your chosen private storage. Do not run a JSON parser over a PNG or SVG. Conversely, do not write an error problem document into a `.png` file and later diagnose it as an image-generation defect.
 
-## Errors, request IDs, and retries
+## API errors and retries {#errors-request-ids-and-retries}
 
-Versioned errors use a problem-style JSON response while retaining the established `error` code for compatibility. The document includes status, code, detail, and a request ID. Responses also carry `X-Request-ID`. Give that identifier and the safe error code when reporting a problem; do not paste a key, session cookie, provider credential, or an entire private image body.
+Start with the HTTP status, then read `code` and `request_id` from the problem response. If a request timed out, [check its operation](#operation-status-and-idempotent-recovery) before trying again.
+
+### Read a problem response
+
+Versioned errors use `application/problem+json`. The `error` field repeats the code for compatibility. This example shows a valid key that lacks permission to change a vehicle.
 
 ```json
 {
@@ -1755,63 +2186,95 @@ Versioned errors use a problem-style JSON response while retaining the establish
   "code": "insufficient_scope",
   "error": "insufficient_scope",
   "detail": "insufficient_scope",
-  "request_id": "SERVER_GENERATED_REQUEST_UUID",
+  "request_id": "6d964d72-fb8f-4aec-b518-d7fb10804032",
   "required_scope": "garage:write"
 }
 ```
 
-| Status | Typical meaning | Appropriate next step |
+The same diagnostic ID appears in `X-Request-ID`. Save it with the time, endpoint and error code for [support](#what-should-i-include-in-a-useful-bug-report). Redact credentials, private imagery and personal data.
+
+### Find the HTTP status {#http-errors}
+
+| Status | Meaning | How to respond |
 | --- | --- | --- |
-| `400` | Invalid JSON, unsupported field, invalid coordinates, bad cursor, or invalid specs. | Correct the request; do not repeat it unchanged. |
-| `401` | Missing, malformed, expired, or revoked Bearer key. | Check the secret and expiry; do not fall back to a browser cookie. |
-| `403` | Missing scope or a browser security check failed. | Use the required permission or correct browser session/CSRF flow. |
-| `402` | No available credit for a metered operation. | Inspect account credits; no purchase flow is currently enabled. |
-| `404` | Resource absent, deleted, expired, or not owned by the account. | Check the owned identifier and retention; do not enumerate other IDs. |
-| `409` | Version, idempotency, or processing conflict. | Reload current state or wait for the same operation; do not blindly overwrite. |
-| `413` | Request or image body exceeds a bound. | Reduce the payload within the documented capture limits. |
-| `415` | Body does not use the required JSON content type. | Send `application/json` for JSON endpoints. |
-| `422` | A PHF check rejected the image request or output. | Revise the descriptive content; do not attempt to bypass the gate. |
-| `429` | A baseline or feature-specific quota is exhausted. | Respect `Retry-After` and the applicable reset window. |
-| `503` | A model or upstream service cannot fulfill the operation. | Preserve request identity and inspect operation credit settlement before retrying. |
+| `400` | Invalid JSON, field, coordinate, cursor or specification | Check the [request schema](#endpoint-reference) and correct the input. |
+| `401` | Authentication failed | Check the Bearer token, expiry and revocation in [API access](/settings/user#apiAccess). |
+| `402` | No eligible attempt or credit | Check [current allowances](#free-access-and-usage-limits). Browser attempts cannot fund API work. |
+| `403` | Permission denied | Check `required_scope` and [the key’s scopes](#get-key). Read the code for account or feature restrictions. |
+| `404` | Resource missing, deleted, expired or owned by a different account | Check the resource ID and retention period. |
+| `409` | Conflict | For a stale profile, reload its version. For an operation, follow [recovery](#operation-status-and-idempotent-recovery). |
+| `413` | Request too large | Reduce the payload or capture size within the documented limits. |
+| `415` | Unsupported content type | Use `Content-Type: application/json` for a JSON request body. |
+| `422` | Image input or output rejected | Read the [filtering guidance](#vehicle-illustrations-phf-and-holiday-themes) and review the description. |
+| `429` | Request or feature limit reached | Wait for [Retry-After](#rate-limit-headers) before another attempt. |
+| `503` | Work paused, feature disabled or provider unavailable | Inspect the error and credit settlement. Check status before starting a new job. |
 
-Not every unavailable provider produces an HTTP error for an aircraft snapshot. The endpoint can return a successful evidence envelope with a specific provider marked unavailable. This is intentional: partial weather information may still be useful as long as the missing traffic or wind source remains visible. Your client must inspect semantic statuses as well as HTTP status.
+### Decide whether to retry
 
-Avoid automatic retry loops for validation failures, PHF rejections, insufficient credits, missing permissions, or stale profile versions. A retry cannot fix those by itself. For transient transport failures, use bounded exponential backoff with jitter and the same idempotency key/body for the same metered operation. Never assume that dropping your HTTP connection canceled a provider task already running on the server.
+A validation failure, missing permission, depleted allowance or stale version needs a change before another request makes sense. For a transient network error, retry a limited number of times with increasing delays and jitter. Reuse the **original credential, body and idempotency key** for the same metered operation.
 
-## Rate limits, quotas, and cost controls
+Check the response itself even after HTTP success. A route can return [`needs_context`](#if-the-route-needs-more-context), and an aircraft snapshot can contain a provider marked unavailable. Surface the missing evidence in your own application.
 
-The API applies a baseline budget of 120 requests per API key per minute. Individual features have additional account, key, global, or daily limits. These are separate controls. Passing the baseline limit does not imply permission to generate 120 images or run 120 route analyses in that minute.
+## Rate limits and quotas {#rate-limits-quotas-and-cost-controls}
 
-Responses with a known API budget include `RateLimit-Limit`, `RateLimit-Remaining`, and `RateLimit-Reset`. The reset is an epoch timestamp. A 429 also carries `Retry-After` in seconds. When a feature-specific limit is the one that rejects the request, the rate information can describe that limiting feature rather than the baseline minute bucket. Inspect the response instead of hardcoding a universal five-second retry.
+A request must fit the API key’s budget, the feature’s budget and any applicable [scan allowance](#free-access-and-usage-limits). Keys on the same account share account limits. Check [capabilities](#get-capabilities) for the configured quotas before scheduling work.
 
-| Feature | Current account/key budget | Additional considerations |
+### Read the response headers {#rate-limit-headers}
+
+| Header | How to use it |
+| --- | --- |
+| `RateLimit-Limit` | Size of the reported budget |
+| `RateLimit-Remaining` | Requests remaining in that budget |
+| `RateLimit-Reset` | Reset time as Unix seconds since the epoch |
+| `Retry-After` | Seconds to wait before retrying a rate-limited request |
+
+For example, `Retry-After: 37` means wait at least 37 seconds. A feature-specific rejection can report that feature’s window even when your baseline budget still has room.
+
+### Service limits
+
+These are upper bounds. Runtime settings, shared capacity and upstream providers can reduce availability. Daily windows use UTC.
+
+| Feature | Account or key | Shared limits and notes |
 | --- | --- | --- |
-| API baseline | 120 requests/key/minute | Applies to discovery and ordinary API calls too. |
-| Scene scans | 20 attempts/key/minute; 20 new scans/account/minute | API keys and browser scans share the account limit. Stored idempotent replays do not consume the new-scan allowance; ordinary per-key request limits still apply. Free attempts count at admission; paid reservations refund only before billable work starts. |
-| Visual route analysis | 6 attempts/account/hour | A separate global route budget also applies. |
-| Atlas preview | 6 requests/account/hour | No route-model credit, but mapping-provider limits still apply. |
-| Route search | 15 requests/account/minute | Upstream geocoder pacing and availability also apply. |
-| Vehicle art | 2 attempts/account/UTC day | Ten global attempts/day; one credit on success. |
-| Aircraft evidence | 40 requests/account/hour | Monitoring and manual refresh share this budget. |
-| Aircraft AI review | 4 requests/account/UTC day | Twenty global requests/day; currently no scan credit. |
+| API baseline | 120 requests per key per minute | Includes discovery and report reads |
+| Scene scans | 20 requests per key per minute and 20 new scans per account per minute | New scans in the browser count toward the same account budget |
+| Route analysis | Up to 6 per account per hour | Up to 60 per hour across the service |
+| Atlas preview | Up to 6 per account per hour | 30 per hour across the service. Uses no model scan. |
+| Address search | 15 per account per minute | Geocoder availability also applies |
+| Vehicle artwork | 2 attempts per account per UTC day | Up to 10 per day across the service. Paid balance required. |
+| Aircraft evidence | 40 per account per hour | Monitoring and manual refresh share this budget |
+| Aircraft AI review | Up to 4 per account per UTC day | 20 per day across the service. No scan credit. |
 
-Daily application windows use UTC boundaries, which may not be local midnight for your browser. Do not promise a user that a quota resets at their local midnight unless you have explicitly converted the actual server reset time. Provider quotas can be independent of application budgets and can still cause unavailable responses.
+### Keep costs predictable
 
-Short shared provider caches reduce repeated upstream requests for nearby traffic, airport weather, and wind samples. They do not turn old source timestamps into current ones. The homepage’s fictional Grok refresh is a different workflow and does not reuse a cached simulated scene. Treat each surface according to its own source and freshness semantics.
+Reuse existing reports for display. Avoid starting analysis on every page render. A completed replay still uses ordinary API request capacity. Separate [free admission rules](#free-access-and-usage-limits) apply to new work. Limit simultaneous jobs and stop polling once an operation has settled.
 
-## Browser sessions, CSRF, and security keys
+## Sign-in and security keys {#browser-sessions-csrf-and-security-keys}
 
-The signed-in browser app uses its own session flow. Login, registration, logout, password changes, garage mutations, route tools, and administrator actions require the relevant same-origin and CSRF checks. The application’s own API helper obtains a signed token and sends `X-CSRF-Token`. A valid token refresh preserves the browser cookie so another tab is not unnecessarily invalidated.
+Use a passkey or FIDO2 security key as a second factor in the browser. Once you enroll a key, signing in requires **both your account password and an enrolled key**. A developer API key cannot replace either.
 
-`GET /api/home/csrf` is intentionally accessible: the token is bound to a signed, Secure, HttpOnly, SameSite cookie and is not an authentication credential. It returns `Cache-Control: no-store`, is checked for foreign origins/cross-site fetches, and is limited per source IP. The browser shares one pending token fetch and reuses the token only in page memory for at most five minutes, stopping reuse before the server-reported expiry. It does not put the token in local storage or cache scan results. An `invalid_csrf` response triggers one fresh-token retry because the Worker rejects that request before any mutation. Permission failures, network errors and other unsuccessful writes are not automatically replayed. Homepage auto-refresh and normal account actions can therefore legitimately produce CSRF requests; a path count by itself does not establish abuse.
+> **Plan for a lost device.** Keep a spare enrolled key you can access independently. A key-protected account has no email or password-only recovery bypass.
 
-The public homepage uses a limited signed preview cookie for its own token flow. That cookie does not grant account access or administrator rights. Likewise, possessing a CSRF token is not authentication. The server still checks the session, ownership, scope, and any recent-verification requirement appropriate to the endpoint.
+### Add a second factor
 
-Passkeys and FIDO2 security keys can be enrolled in Settings after recent identity verification. Once any key is enrolled, browser sign-in requires both the account password and an enrolled key. A key alone cannot sign in, and a correct password alone creates no authenticated session. The password proof expires after five minutes; the key challenge expires after two minutes, requires device verification, and is bound to that browser, password proof and account. Sensitive reauthentication also requires both factors. Adding or removing a key signs out all sessions. Removing the last key returns the account to password-only sign-in. Keep a spare enrolled key: there is no email/password-only recovery bypass for key-protected accounts. Scoped API keys remain separate automation credentials. Challenges are consumed once and checked against the expected origin and relying party. The server stores public credentials, not the authenticator’s private key.
+1. Open [Settings → Security keys](/settings/user#securityKeys) on a supported browser.
+2. Choose a recognizable name and select **Add security key**. Confirm your identity and follow your device’s prompts.
+3. Sign in again with your password and the new key. Adding or removing a key signs out every session.
+4. Enroll a spare and verify it works before depending on a single device.
 
-API-key creation/revocation and other sensitive account actions require recent server-side verification in the browser. A normal password login does not automatically unlock all sensitive changes indefinitely. Verified passkey sign-in has its own short elevation window. Removing a security key does not make an existing API key vanish; manage each credential type explicitly.
+Removing the last key returns the account to password-only sign-in. Manage [developer credentials](#authentication-permissions-and-key-lifecycle) separately.
 
-Static scripts, styles, and module preloads carry Subresource Integrity hashes. The browser should reject altered bytes that do not match the page’s expected digest. CSP restricts script execution and framing. These controls complement authorization; they do not make a leaked API key harmless or prove that a model’s output is correct.
+### If verification times out
+
+Complete the key prompt in the same browser where you entered the password. The password step expires after five minutes and a security-key challenge after two minutes. If either expires, start the sign-in flow again. Do not share a challenge or cookie with another person.
+
+Sensitive changes, including API-key creation or revocation, can prompt for recent verification even while you are signed in. Check **Your sessions** in Settings and use **Sign out other sessions** to keep only this device signed in.
+
+### Browser sessions and CSRF
+
+The browser app uses signed, secure cookies and checks the request origin and a CSRF token on protected changes. The token from `GET /api/home/csrf` is tied to its browser cookie and cannot grant account access by itself. The homepage preview cookie is limited to that preview.
+
+Use a [scoped Bearer key](#authentication-permissions-and-key-lifecycle) for server integrations. Browser cookies and CSRF tokens are unnecessary for versioned API requests. The site uses a content security policy and integrity hashes on scripts, styles and module preloads.
 
 ## Administrator console and support operations
 
@@ -1823,93 +2286,137 @@ An administrator should identify the correct account before applying an action. 
 
 The console does not provide a general tool for reading other users’ decrypted garage profiles, images, or private reports. Cloud infrastructure operators and application administrator sessions are different trust boundaries. Review deployment documentation and your own operational policy before changing secret bindings, database roles, or encryption keys.
 
-## Integration architecture and operational checklist
+## Before you deploy an integration {#integration-architecture-and-operational-checklist}
 
-Use a trusted backend between your public frontend and the Bearer API. Store one key per integration, set explicit permissions, and avoid sharing a broad production key among unrelated jobs. Your backend can authenticate its own users and decide which account-owned resources each of them should see. QRoadScan’s account boundary does not automatically implement your own organization’s multi-user authorization rules.
+Keep the QRoadScan credential on your backend. Let your app request a specific action from your server, then verify the user is allowed to perform that action and return only the data they need.
 
-Persist metered request identity before sending work. Store the idempotency key, operation type, a reference to the exact request body, submission time, and eventual server operation/report ID. Keep images and route captures in appropriately private storage. Redact credentials from logs and avoid logging full payloads merely because they are helpful during development.
+### Prepare the integration
 
-Separate source data from interpretation in your UI. Display provider timestamps, coverage, missing values, scope, and assumptions beside a score or AI summary. If a feed becomes stale, remove or clearly mark the outdated positions. If a profile changes, do not continue presenting old fuel figures or model context as if they were recomputed for the new profile.
+- Use a separate [key and permission preset](#authentication-permissions-and-key-lifecycle) for each deployment. Limit access to the service that calls QRoadScan.
+- Check allowed values, required fields and units against the [OpenAPI file](/openapi.yaml). Validate your responses at runtime.
+- Persist the idempotency key, operation type, exact payload reference and submission time before a metered request. Add the operation ID, outcome and resource ID when available.
+- Keep addresses, credentials and imagery out of ordinary application logs. Apply a retention policy to any private copies you store.
+- Handle redirects explicitly. Set timeouts and [limit retries](#errors-request-ids-and-retries). Start paid work only in response to a deliberate action.
 
-Build bounded retry and polling behavior. Use the server’s operation state and retry headers. Do not create fresh paid work whenever a browser tab rerenders. Stop monitoring when a user leaves the relevant view. Cache only data you are permitted to cache, retain its original source timestamps, and follow provider access and licensing terms before scaling or commercial use.
+### Test the outcomes users will encounter
 
-Before deploying an integration, exercise wrong-key, expired-key, insufficient-scope, bad-body, version-conflict, provider-unavailable, stale-traffic, and client-timeout paths. Test that another account’s resource ID does not work with your key. Verify that a failed illustration does not debit twice and that a successful replay does not call the generator again. An integration that works only on the happy path is not ready for sensitive account data or metered model work.
+| Test | Expected behavior |
+| --- | --- |
+| Expired key or missing permission | Stop the job, retain the request ID and identify the required change. |
+| Bad input or outdated vehicle version | Keep the draft available for correction and avoid overwriting newer data. |
+| Disconnected client | Recover the original operation before offering another paid attempt. |
+| `needs_context` | Show why a route is missing. Draw no fallback line. |
+| Missing weather, traffic or score | Display the gap, timestamp and source. Keep unknown values distinct from zero. |
+| Rate limit or provider outage | Respect the suggested delay and avoid repeating work on every render. |
 
-## Troubleshooting and frequently asked questions
+Use the [interactive demos](#delivery-driver-demo) to review the user experience and [complete route examples](#complete-route-integration-examples) for working server clients.
+
+## Troubleshooting {#troubleshooting-and-frequently-asked-questions}
+
+Start with the action that failed. If you already submitted a scan, check [History](/dashboard#reports) and the usage message before starting another attempt. For an API response, look up the [HTTP status](#http-errors).
+
+### Why can’t I plan a route?
+
+Choose **Review** and select any flagged row. Confirm both addresses on the map, separate overlapping pins and check the notes counter. Verify the selected travel mode. The browser balance can be zero even when API trial attempts remain.
+
+If the analysis asks for more context, [review the entrance and connection](#route-needs-context). Avoid resubmitting the same unsupported route.
+
+### Why is Scan scene unavailable?
+
+Set A to the observation point, enter a destination at B and choose an available model. Add at least one actual observation. Blank fields or the word “unknown” on its own do not count. [Try an example](#observationDemo).
+
+### Why did GPS or spoken directions stop?
+
+Turn cues pause when a position becomes stale, inaccurate or off route. Bring the planner back to full screen when safe. Check location permission and **Spoken directions**. Use the [GPS checklist](#gps-troubleshooting) to distinguish signal, centering and audio issues.
+
+### Can I use the planner offline?
+
+The planner needs a connection for new map tiles, address lookup, scans and saved reports. Do not rely on an installed web app for offline routing or background tracking. If your connection breaks during a scan, keep the tab open. Check History once you reconnect, then use **Check pending scan** if available.
+
+### Why did the balance decrease without a report?
+
+An admitted free attempt still counts if the model fails or needs more context. A paid attempt costs one credit after billable work begins. Read [how usage is counted](#free-access-and-usage-limits). If the connection dropped, [recover the original request](#operation-status-and-idempotent-recovery).
 
 ### Why is the garage picture cut off?
 
-The image may be fine while the card’s layout is using the PNG’s intrinsic size. The current card explicitly contains and centers the full picture, and the larger viewer lets you inspect it without a narrow card crop. Refresh the page to load the latest styling. You do not need to regenerate and spend a credit just to repair the display box.
+Select the image on the vehicle card to see the entire stored illustration. If part of the vehicle is missing there too, check its type and appearance details before deciding whether to generate new artwork. A new image can spend a paid credit.
 
 ### Why does my motorcycle show a car icon?
 
-Check the saved `kind`, not just the make/model text. The marker is based on the type you saved. Correct the profile to motorcycle, verify its specifications, and select it in the road workspace. The known Z125 mismatch has an explicit correction action. Type correction is a user choice and does not silently edit all existing profiles.
+The icon follows the saved vehicle type. Set the type to **Motorcycle**, confirm the specifications and choose **Use profile** again. See [vehicle setup](#garage-profiles-and-vehicle-types).
 
 ### Does the tiny icon cost another credit?
 
-No. The transparent type/color marker is a vector rendering. The large studio illustration is the metered GPT Image 2 resource. They serve different purposes and have separate rendering paths. Downloading a marker does not trigger PHF or image generation because it is built from constrained local shapes and colors.
+No. The transparent [map marker](#vehicle-illustrations-phf-and-holiday-themes) is a free vector rendering of the selected type and color.
 
 ### Why do I have a key but still get 403?
 
-A valid key can lack a required scope. Inspect the problem response’s `required_scope` and use `/api/v1/key` to inspect your permissions. A Read-only key should be denied when it tries to create a profile or spend an image credit. Do not attempt to solve that by sending an administrator email in the request body.
+Read `required_scope` from the problem response and compare it with [GET /api/v1/key](#get-key). Check the [permission list](#check-the-required-scope) before changing a preset. A valid Read-only key cannot start a scene scan.
 
 ### Why did a successful HTTP response return no route?
 
-The semantic route status can be `needs_context`. The request was processed, but the evidence did not support a completed proposal. The admitted attempt remains consumed because provider work ran. Read the targeted requests for better endpoints or imagery. HTTP 200 is not a claim of route feasibility.
+A `200` with `status: needs_context` means the request was processed but no supported route was found. Keep missing scores unknown and show the explanation instead of drawing a straight line. See [route recovery](#if-the-route-needs-more-context).
 
 ### Why is aircraft traffic unavailable while weather works?
 
-Traffic and weather come from independent services and can fail independently. OpenSky may be unreachable, rate-limited, require different access, or return stale data. The current deployment has experienced Cloudflare-to-OpenSky timeouts. The app must not turn an unavailable feed into an invented empty-but-clear traffic picture.
+The services are independent. Check the [OpenSky status](#opensky-traffic-coverage-and-failures), area bounds and snapshot time. Missing traffic cannot establish clear airspace.
 
 ### Why is the fuel number incomplete?
 
-Check TAS, fuel burn, capacity, unit, reserve, usable fuel, corridor distance, and wind availability. The calculation avoids inventing missing inputs or converting unrelated units. A simple scenario cannot represent every flight allowance, and an entered reserve is not regulatory approval.
+Check TAS, hourly burn, capacity, units, reserve, usable fuel, distance and wind availability. A missing value is different from zero. See [the fuel calculation](#fuel-and-wind-scenario-arithmetic).
 
 ### Can I use aircraft mode as ATC or a navigation instrument?
 
-No. The surface is an advisory briefing reader and scenario tool. It provides no clearance, certified surveillance, separation, collision avoidance, flight-control interface, or approved route. Keep official sources and qualified operating decisions in their proper roles. AI commentary does not override them.
+No. The [briefing](#aircraft-briefing-workflow) provides advisory evidence only. It cannot provide clearance, separation, flight control, collision avoidance or a go/no-go decision.
 
 ### Why does a private image URL fail on my external site?
 
-The image is private. A browser-oriented app URL expects the correct session, and a versioned download expects a key with the proper scope. Do not make the bucket public. Fetch authorized bytes on your trusted server and implement an appropriate user access policy there.
+The browser URL requires a session. Fetch the [private image](#get-garage-vehicles-vehicle-id-image) from your server with `images:read`, check ownership and the 90-day expiry, and return it only to authorized users.
 
 ### What should I include in a useful bug report?
 
-Include the page or endpoint, safe error code, request ID, approximate time with timezone, browser/client version, and the steps that reproduced the problem. Mention whether a source was marked stale or unavailable. Exclude raw keys, cookies, passwords, VINs, personal home addresses, and full private images unless you intentionally choose a secure support channel for them.
+- The page or API method and path, approximate time and time zone.
+- Device, browser or client version, and steps to reproduce the issue.
+- Expected and actual results, including any visible error code.
+- The request or operation ID, if available, and whether you retried.
 
-## Provider attribution and implementation limits
+Remove passwords, API keys, cookies, private addresses and identifying details from screenshots and logs. For map problems, include the selected layer and general area.
 
-Mapping uses OpenStreetMap data and hosted tiles with attribution; imported road geometry uses OpenFreeMap/OpenMapTiles sources where applicable. Endpoint and corridor imagery can use Esri services with their visible attribution. RainViewer supplies precipitation imagery. NOAA Aviation Weather Center supplies airport weather products. MET Norway and Open-Meteo provide area weather/model forecasts. OpenSky Network supplies public aircraft state vectors when reachable. OpenAI and xAI provide configured model services.
+## Data sources and limits {#provider-attribution-and-implementation-limits}
 
-Each provider has its own access, licensing, availability, privacy, and usage terms. A working development request does not establish permission for unlimited production or commercial use. Review the relevant terms and obtain appropriate agreements or paid access before scaling. Keep source attributions visible and preserve provenance rather than relabeling external data as an in-house measurement.
+QRoadScan combines user inputs, external data and model interpretation. Check the source and timestamp of each result. A fresh request can still return imagery or forecasts with an earlier source time.
 
-The project’s security tests and browser checks exercise specific implemented controls. They are not a certification of road safety, aviation suitability, cryptographic perfection, or every possible threat. The app has no live vehicle or aircraft hardware validation. Synthetic GPS fixtures and simulated quantum states are explicitly test/simulation data, not evidence that a real route or flight is safe.
+| Source | Used for | Main limitation |
+| --- | --- | --- |
+| OpenStreetMap contributors, OpenFreeMap and OpenMapTiles | Street maps, labels and road geometry | Coverage, turn restrictions and access details can be incomplete |
+| Esri | Satellite views and corridor imagery | The date of an image can be unknown |
+| RainViewer | [Precipitation frames](#rainviewer-controls-and-basemap-troubleshooting) | A clear tile can also reflect missing coverage |
+| MET Norway and Open-Meteo | Area weather and pressure-level forecasts | Forecasts differ from direct surface or aircraft observations |
+| NOAA Aviation Weather Center | [METAR observations and TAF forecasts](#airport-weather-metar-and-taf) | Reports apply to specific stations and times |
+| OpenSky Network | [Reported aircraft positions](#opensky-traffic-coverage-and-failures) | Limited area, incomplete reception and delays |
+| OpenAI and xAI | Configured model services, including simulated scenes | Generated conclusions can be wrong and require independent review |
 
-For maintainers, the repository includes deployment instructions, implemented security controls, validation records, and the OpenAPI artifact. Build the frontend before deployment so page assets and SRI hashes stay synchronized. Apply required database migrations before publishing a Worker that expects the new columns. Never commit local environment files, provider credentials, private test-account files, or generated customer images to the repository.
+### For application developers
 
-## Stripe sandbox billing
+Keep source attribution, availability, collection times, coverage and assumptions visible beside each result. Check each provider’s current licensing, privacy and access terms before scaling a service. Retain any required attributions when displaying maps or derived content.
 
-Approved testers can open **User Settings → Billing** to purchase a test credit
-pack or start a test monthly plan through Stripe-hosted Checkout. This deployment
-accepts **test payments only**; ordinary accounts cannot mint test credits.
+Review the [integration checklist](#integration-architecture-and-operational-checklist) and [public API contract](/openapi.yaml) before deploying. Synthetic test data and visual simulations cannot establish road safety or flight suitability.
 
-The demonstration fixtures are **USD 5 / 100 credits** and **USD 20 per month /
-1,000 credits**. These are not the final commercial prices. There are no automatic
-overages. Monthly sandbox grants accumulate while the live rollover/expiry policy
-is being decided.
+## Billing and existing credits {#stripe-sandbox-billing}
 
-Use only Stripe test cards in Checkout, such as `4242 4242 4242 4242`, a future
-expiry, and a test CVC. On return, refresh credits if Stripe's webhook is still
-processing. Credits are granted by verified payment events, never by the return
-URL. The billing portal provides test invoice history, payment-method updates and
-subscription cancellation at period end.
+**Purchases and automatic overages are disabled on ride.qroadscan.com.** You can use your free allowance and any existing paid credits. The public deployment does not offer card checkout, subscriptions or a sandbox purchase flow.
 
-Browser billing endpoints require a cookie session and CSRF token. Scan API bearer
-keys do not authorize purchases. Secret keys and webhook signing secrets stay on
-the server. Public API callers cannot create purchased credit grants themselves.
-Live payments and automatic tax remain disabled pending commercial configuration
-and sandbox acceptance. See `docs/stripe-sandbox.md` in the repository for the
-operator runbook, event handling, deployment settings and live-launch requirements.
+### Check how a scan was counted
+
+1. Open [Settings](/settings/user) to see paid credits and available [free attempts](#free-access-and-usage-limits).
+2. Look in [History](/dashboard#reports) for a completed scene or route. A failed attempt can use an allowance without producing a report.
+3. For API work, inspect [operation status](#operation-status-and-idempotent-recovery) with the returned operation ID.
+
+An admitted free attempt counts even if work later fails. A paid reservation can be returned before billable processing starts. After that point, provider failure or a request for more context can still use the credit. Vehicle illustrations require a paid credit and have [separate filtering rules](#vehicle-illustrations-phf-and-holiday-themes).
+
+### If the balance looks wrong
+
+Check the UTC reset time and shared limits. Allow for other tabs, keys or pending requests. If the discrepancy remains, collect the [details for a support report](#what-should-i-include-in-a-useful-bug-report). Leave out credentials and financial information.
 
 ## Admin blog publishing
 
@@ -1980,8 +2487,27 @@ Stripe remains controlled by the separately configured operator switch and
 sandbox/live safeguards. Configuration writes are versioned and audited with the
 admin's reason; a stale browser cannot silently overwrite a newer configuration.
 
-## Complete route integration examples
+## Complete route clients {#complete-route-integration-examples}
 
-These longer clients cover saved request identity, full route creation, GeoJSON export, directions, risk data and stored-report retrieval. Start with the shorter destination-risk quick start above when exploring the API.
+Choose **one** client to create a mapped route, inspect the steps and modeled scores, write GeoJSON and retrieve a saved report. For a single request without files, use the [short example](#complete-route-quick-start).
+
+> **A new route uses one attempt.** Each client saves `qrs-operation.json` before submitting. Keep that file and the same API key if the request times out. Rerunning with a new operation key can spend another attempt.
+
+### Prepare your environment
+
+1. [Set `QRS_API_KEY`](#create-a-key) on a trusted server. The **Road planner** preset includes `account:read`, `routes:write` and `scans:read`.
+2. Create a private working directory. Choose a client below, use **Download**, then follow the setup instructions at the top of that file.
+3. Review the example coordinates and any optional vehicle ID **before the first run**. The local files can contain addresses, precise coordinates and private reports. Keep them out of version control.
+4. On success, open `route.geojson` in your map viewer. If the result needs more context, [review the operation](#if-the-route-needs-more-context) before starting a different request.
+
+| Client | Requirements |
+| --- | --- |
+| [cURL](#curl-full-route-client) | Bash, cURL, jq and Python 3 |
+| [Python · httpx](#httpx-full-route-client) | Python 3 with `httpx` |
+| [Python · requests](#requests-full-route-client) | Python 3 with `requests` |
+| [JavaScript](#javascript-full-route-client) | Node.js 22 or later |
+| [Go](#go-full-route-client) | Go 1.22 or later |
+| [C#](#csharp-full-route-client) | .NET 8 or later |
+| [PHP](#php-full-route-client) | PHP 8.1 or later with cURL |
 
 <!-- FULL_ROUTE_EXAMPLES -->

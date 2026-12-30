@@ -28,6 +28,15 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/ScanRequest'
+            example:
+              latitude: 40.758
+              longitude: -73.9855
+              vehicle_type: car
+              destination: Station east entrance
+              model: openai
+              language: en
+              weather: Rain
+              obstacles: Roadwork
       responses:
         '200':
           description: Completed scan, including an idempotent replay
@@ -299,6 +308,11 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/GarageVehicle'
+            example:
+              name: City car
+              kind: car
+              color: blue
+              specs: {mass_kg: 1300}
       responses:
         '201':
           description: Saved vehicle with id and optimistic version
@@ -743,10 +757,10 @@ paths:
             schema:
               type: object
               maxProperties: 0
+            example: {}
       responses:
         '201':
-          description: Model metadata
-          PHF results and private browser image_url; use this v1 path with your key to download: null
+          description: Model metadata, PHF results and a private browser image_url. Use GET on this v1 path with your key to download the PNG.
           headers:
             X-Request-ID: *id001
             RateLimit-Limit: *id002
@@ -862,6 +876,8 @@ paths:
                       type: number
                     longitude:
                       type: number
+            example:
+              location: {latitude: 40.758, longitude: -73.9855}
       responses:
         '200':
           description: Vehicle scope, structured navigation profile, checklist and optional weather; no train movement authority.
@@ -1000,9 +1016,7 @@ paths:
               $ref: '#/components/schemas/AircraftBriefingRequest'
       responses:
         '200':
-          description: Independent provider statuses
-          timestamped observations/forecasts: null
-          bounded traffic and fuel assumptions: null
+          description: Independent provider statuses, timestamped observations and forecasts, bounded traffic coverage and fuel assumptions.
           headers:
             X-Request-ID: *id001
             RateLimit-Limit: *id002
@@ -1583,6 +1597,8 @@ paths:
                   type: string
                   minLength: 3
                   maxLength: 200
+            example:
+              query: Grand Central Terminal, New York, NY
   /api/v1/route/atlas:
     post:
       summary: Preview automatic endpoint/corridor imagery metadata without model credit
@@ -1660,13 +1676,17 @@ paths:
                   enum:
                   - driving
                   - walking
+            example:
+              start: {latitude: 40.7585419, longitude: -73.9772075}
+              destination: {latitude: 40.7534788, longitude: -73.9808768}
+              mode: driving
   /api/v1/route/analyze:
     post:
       summary: Analyze real georeferenced map imagery into an unverified road proposal
       security: *id005
       responses:
         '200':
-          description: Proposal with operation_id/report_id, or needs_context with credit returned. New approved mapped proposals include numeric NAZA-inspired modeled section indices with explicit score_basis. Aircraft/train rejected.
+          description: A proposal includes an operation_id and report_id. A needs_context result uses one attempt after billable work starts and has a null report_id. Inspect score_basis for each section. Aircraft and trains are unsupported.
           content:
             application/json:
               schema:
@@ -1771,7 +1791,7 @@ paths:
                   type: string
                   enum: [balanced, fastest, simplest, caution, fuel]
                   default: balanced
-                  description: Proposal objective; scoring remains independent. Each completed proposal uses one scan credit.
+                  description: Proposal objective. Each admitted free attempt counts. Paid attempts consume a credit once billable work starts.
                 notes:
                   type: string
                   maxLength: 1200
@@ -1846,6 +1866,11 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/EndpointRouteRequest'
+            example:
+              start: {latitude: 40.7585419, longitude: -73.9772075}
+              destination: {latitude: 40.7534788, longitude: -73.9808768}
+              mode: driving
+              objective: balanced
       responses:
         '200':
           description: A mapped proposal with GeoJSON, instructions and modeled caution, or needs_context with empty geometry and null route score. Provider-consuming failures use one paid credit or free attempt.
@@ -2399,16 +2424,33 @@ components:
       - model_used
       - report_id
       properties:
+        operation_id:
+          type: string
+          format: uuid
+          description: Identifier for operation status on newly completed scans.
         result:
           type: string
         harm_level:
           type: string
+          enum: [Low, Medium, High]
         language:
           type: string
         model_used:
           type: string
         report_id:
           type: integer
+        observations:
+          $ref: '#/components/schemas/ScanRequest'
+        provenance:
+          type: object
+          properties:
+            source:
+              const: user_supplied_observations
+            model:
+              type: string
+        provider_assessment:
+          type: object
+          description: Provider summary and rationale when available.
     ApiProblem:
       type: object
       required:

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 268" width="620" height="268" fill="none">
+  <defs>
+    <pattern id="parking" width="29" height="48" patternUnits="userSpaceOnUse">
+      <path d="M0 0v48M0 0h29" stroke="#466874" stroke-width="2"/>
+    </pattern>
+    <pattern id="roof" width="9" height="12" patternUnits="userSpaceOnUse">
+      <path d="M0 12V0h9" stroke="#7597a2" opacity=".27"/>
+    </pattern>
+    <g id="tree"><circle cy="2" r="8" fill="#0a2429"/><circle r="7.5" fill="#357465"/><circle cx="-2" cy="-2" r="4.4" fill="#589777"/></g>
+    <linearGradient id="station" x2="0" y2="1">
+      <stop stop-color="#446471"/><stop offset="1" stop-color="#314f5b"/>
+    </linearGradient>
+  </defs>
+  <rect width="620" height="268" fill="#0f2834"/>
+  <path fill="#173e40" d="M64 0h358v191H64zM494 0h126v191H494zM0 245h620v23H0z"/>
+  <path fill="#203d4b" d="M86 0h312v168H86zM506 0h114v181H506z"/>
+  <rect x="515" width="105" height="154" fill="url(#parking)"/>
+  <g stroke="#17313d" stroke-width="5">
+    <path d="M542 6v30M552 107v27M526 58v29M581 56v25" stroke="#7094a4" stroke-width="14"/>
+    <path d="M541 8v7M551 110v7M526 60v7M581 58v7" stroke="#172e39" stroke-width="11"/>
+  </g>
+  <path d="M24 -10V279m435 0V-10M-10 217H630" stroke="#6b8790" stroke-width="57"/>
+  <path d="M24 -10V279m435 0V-10M-10 217H630" stroke="#345260" stroke-width="50"/>
+  <path d="M24 -10v193m0 65v24M459-10v193m0 65v24m-402-55h75m212 0h76m80 0h130" stroke="#afc4cb" stroke-width="2" stroke-dasharray="9 9"/>
+  <path d="M437 175h44m-44 7h44M417 196v42m-7-42v42m86-42v42m7-42v42" stroke="#bdced2" stroke-width="4" opacity=".7"/>
+  <path d="M106 29h245v35h22v72h-22v27H106Z" fill="#0c2028" opacity=".55"/>
+  <path d="M101 23h245v35h22v72h-22v27H101z" fill="url(#station)" stroke="#74929f" stroke-width="2"/>
+  <path d="M110 32h226v114H110z" fill="url(#roof)" stroke="#74929f"/>
+  <path d="M369 84h36v42h-36z" fill="#88b7ba" opacity=".6"/>
+  <path d="M368 71h7v43h-7zM379 71h5v43h-5z" fill="#68e5c4"/>
+  <path d="M384 90h37v46" stroke="#57e3c1" stroke-width="4" stroke-linecap="round" stroke-dasharray="5 8"/>
+  <circle cx="421" cy="136" r="7" fill="#102932" stroke="#57e3c1" stroke-width="4"/>
+  <path d="M399 35h21m-21 13h21m-21 13h21" stroke="#77a49a" stroke-width="5"/>
+  <g font-family="system-ui,sans-serif" font-size="21" text-anchor="middle" font-weight="600">
+    <text x="222" y="134" fill="#e3f1f7">Station</text>
+    <text x="239" y="225" fill="#e3f1f7" letter-spacing=".6">Market Street</text>
+    <text x="337" y="183" fill="#88f5db" font-size="19">East entrance</text>
+  </g>
+  <path d="M393 173l25-23m-12-1h13v12" stroke="#88f5db" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <use href="#tree" x="77" y="29"/><use href="#tree" x="77" y="62"/><use href="#tree" x="77" y="95"/><use href="#tree" x="77" y="128"/>
+  <use href="#tree" x="103" y="176"/><use href="#tree" x="137" y="176"/><use href="#tree" x="171" y="176"/><use href="#tree" x="205" y="176"/>
+  <use href="#tree" x="537" y="176"/><use href="#tree" x="570" y="176"/><use href="#tree" x="603" y="176"/>
+  <use href="#tree" x="345" y="261"/><use href="#tree" x="376" y="261"/><use href="#tree" x="407" y="261"/>
+</svg>

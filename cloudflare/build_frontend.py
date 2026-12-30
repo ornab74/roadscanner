@@ -14,7 +14,7 @@ import re
 import shutil
 import subprocess
 import runpy
-import markdown
+from render_docs import render_docs
 
 from bs4 import BeautifulSoup
 from jinja2 import Environment, StrictUndefined
@@ -94,13 +94,15 @@ def save(page: str, soup: BeautifulSoup, module: str | None = None, extra_css: s
     terms_link=soup.new_tag('a',href='/terms',attrs={'class':'qrs-terms-link'});terms_link.string='Terms of Service';soup.body.append(terms_link)
     if page=='dashboard':
         soup.select_one('.planner-panel').append(terms_link)
+    if page=='docs':
+        soup.select_one('.docs-footer').append(terms_link)
     if page in ('dashboard','settings','admin','aircraft'):
         soup.select_one('.sidebar').replace_with(account_navigation(page))
         soup.head.append(soup.new_tag('link', rel='stylesheet', href='/pages/account-navigation.css'))
     if page in ('dashboard','settings','aircraft'):
         soup.head.append(soup.new_tag('link',rel='stylesheet',href='/pages/vehicle-marker.css'))
     for nav in soup.select('nav .navbar-nav'):
-        if not nav.select_one('a[href="/docs"]'):
+        if page!='docs' and not nav.select_one('a[href="/docs"]'):
             item=soup.new_tag('li',attrs={'class':'nav-item'})
             link=soup.new_tag('a',href='/docs',attrs={'class':'nav-link'});link.string='Docs';item.append(link);nav.insert(1,item)
     for script in soup.find_all('script'): script.decompose()
@@ -219,9 +221,6 @@ save('blog',blog,'navigation.mjs')
 radar=BeautifulSoup(template('radar_page'),'html.parser')
 save('radar',radar,'radar.mjs')
 (PAGES/'radar.mjs').write_text("import './navigation.mjs';\n"+(ROOT/'static/js/radar.js').read_text())
-example_files={'curl':'curl.sh','httpx':'httpx.py','requests':'requests.py','javascript':'javascript.mjs','go':'go.go','csharp':'csharp.cs','php':'php.php'}
-route_examples=json.loads((ROOT/'cloudflare/frontend/quickstart/endpoint-examples.json').read_text())
-(PAGES/'docs-examples.mjs').write_text('export const routeExamples='+json.dumps(route_examples)+';\n')
 demo_root=ROOT/'examples/delivery-driver/public'
 for name in ('delivery-demo.css','delivery-demo.mjs','delivery-demo-data.mjs'):
     (PAGES/name).write_text((demo_root/name).read_text())
@@ -238,26 +237,7 @@ for demo_name,prefix in [('truck-dispatch','fleet'),('aircraft-briefing','flight
     demo_page.select_one('link[rel=stylesheet]')['href']='/pages/briefing-demo.css'
     demo_page.select_one('script[type=module]')['src']='/pages/'+prefix+'-demo.mjs'
     (PAGES/(prefix+'-demo.html')).write_text(str(demo_page))
-docs=BeautifulSoup((ROOT/'cloudflare/frontend/docs.html').read_text(),'html.parser')
-manual=markdown.Markdown(extensions=['fenced_code','tables','toc'],extension_configs={'toc':{'toc_depth':'2-3'}})
-reference=['| Method | Endpoint | Required scope | Purpose |','| --- | --- | --- | --- |']
-api_spec=(PUBLIC/'openapi.yaml').read_text()
-for path,block in re.findall(r'^  (/api/v1/[^:]+):\n(.*?)(?=^  /|^components:|\Z)',api_spec,re.M|re.S):
-    for method,operation in re.findall(r'^    (get|post|put|delete|patch):\n(.*?)(?=^    (?:get|post|put|delete|patch):|\Z)',block,re.M|re.S):
-        summary=re.search(r'^      summary: (.+)$',operation,re.M)
-        scope=re.search(r'^      x-required-scope: (.+)$',operation,re.M)
-        reference.append('| `'+method.upper()+'` | `'+path+'` | `'+(scope.group(1) if scope else 'Authenticated key')+'` | '+(summary.group(1) if summary else 'See OpenAPI')+' |')
-manual_source=(ROOT/'cloudflare/frontend/docs-guide.md').read_text().replace('<!-- ENDPOINT_REFERENCE -->','\n'.join(reference))
-full_examples='\n\n'.join('### '+key+' full route client\n\n```'+({'curl':'bash','httpx':'python','requests':'python','javascript':'javascript','go':'go','csharp':'csharp','php':'php'}[key])+'\n'+(ROOT/'cloudflare/frontend/quickstart'/name).read_text()+'\n```' for key,name in example_files.items())
-manual_source=manual_source.replace('<!-- FULL_ROUTE_EXAMPLES -->',full_examples)
-rendered=fragment(manual.convert(manual_source))
-docs.select_one('#docsTOC').append(fragment(manual.toc))
-container=docs.select_one('#docsContent');section=None
-for child in list(rendered.contents):
-    if getattr(child,'name',None)=='h2':
-        section=docs.new_tag('section',attrs={'class':'doc-section','id':child.get('id')})
-        child.attrs.pop('id',None);container.append(section)
-    (section if section is not None else container).append(child)
+docs=render_docs(frontend, PUBLIC)
 save('docs',docs,'docs.mjs',(ROOT/'cloudflare/frontend/docs.css').read_text())
 
 save('billing-return',BeautifulSoup((ROOT/'cloudflare/frontend/billing-return.html').read_text(),'html.parser'),'billing-return.mjs')
