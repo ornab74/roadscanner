@@ -1,0 +1,60 @@
+<main class="home-main">
+  <section class="intro" aria-labelledby="homeTitle">
+    <div class="intro-copy">
+      <h1 id="homeTitle">Plan the route.<br><span>Read the road.</span></h1>
+      <p class="lead-copy">Compare routes, inspect entrances and see what could affect each turn. Bring your own observations or start with two points on the map.</p>
+      <div class="home-actions">
+        <a class="home-primary" href="/dashboard">Open planner <svg aria-hidden="true"><use href="/images/tools.svg#arrow"></use></svg></a>
+        <a class="home-secondary" href="/demo/delivery">Try a route demo</a>
+      </div>
+      <p class="home-note">Routes are proposals. Always check road signs and current conditions.</p>
+    </div>
+    <div class="instrument">
+      <div class="instrument-label">Simulated scene</div>
+      <div class="wheel-panel" id="wheelPanel">
+        <canvas id="wheelCanvas" aria-hidden="true"></canvas>
+        <div class="hud-center">
+          <span id="hudNumber">--%</span>
+          <strong id="hudLabel">Loading</strong>
+        </div>
+      </div>
+      <div class="instrument-controls">
+        <button type="button" id="btnRefresh"><svg aria-hidden="true"><use href="/images/tools.svg#history"></use></svg>New scene</button>
+        <button type="button" aria-pressed="true" id="btnAuto">Auto: On</button>
+      </div>
+    </div>
+  </section>
+  <section class="reading" aria-labelledby="readingTitle">
+    <div>
+      <p class="eyebrow" id="readingTitle">About this simulation</p>
+      <h2 id="hudNote" role="status">Generating a sample road scene…</h2>
+      <p>Auto refresh generates a fictional scene once a minute while this page is visible. The score estimates caution for that scene. It cannot predict accidents or measure local conditions.</p>
+    </div>
+    <div>
+      <ul id="reasonsList"></ul>
+      <div class="reading-meta">
+        <span id="confidencePill" hidden title="Model consistency, not verified accuracy">Confidence —</span>
+        <span id="homeModel"></span>
+        <button type="button" aria-expanded="false" aria-controls="debugBox" id="btnDebug">Show data</button>
+      </div>
+      <pre id="debugBox" hidden></pre>
+    </div>
+  </section>
+  <section class="home-tools" aria-label="Explore QRoadScan">
+    <a href="/dashboard#scene">
+      <svg aria-hidden="true"><use href="/images/tools.svg#scan"></use></svg>
+      <h2>Scan a scene</h2>
+      <p>Describe traffic, weather and obstacles for an assessment based on your observations.</p>
+    </a>
+    <a href="/demo/truck">
+      <svg aria-hidden="true"><use href="/images/tools.svg#drive"></use></svg>
+      <h2>Review truck turns</h2>
+      <p>See how a vehicle profile changes the questions to ask about turns and clearance.</p>
+    </a>
+    <a href="/demo/aircraft">
+      <svg aria-hidden="true"><use href="/images/tools.svg#aircraft"></use></svg>
+      <h2>Explore a flight briefing</h2>
+      <p>Review a sample weather and fuel scenario for preflight planning.</p>
+    </a>
+  </section>
+</main>

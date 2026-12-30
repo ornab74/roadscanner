@@ -130,7 +130,7 @@ async function runScan(request,env,p){
   const keyID=p.key_id;
   await limit(env,'scan:'+keyID,20,60);
   const existing=await query(env,'SELECT id,status,operation_kind FROM api_requests WHERE api_key_id=? AND idempotency_key=?',keyID,idem).first();
-  if(existing){if(existing.operation_kind!=='scan')fail('idempotency_conflict',409);return replay(request,env,p,existing);}
+  if(existing){if(existing.operation_kind!=='scan')fail('idempotency_conflict',409);if(p.session_hash&&existing.status==='refunded')fail('scan_failed',409);return replay(request,env,p,existing);}
   await ensureReportCapacity(env,p.user_id);
   // API keys and browser scans share one account budget for new inference work.
   await limit(env,'scan-user:'+p.user_id,20,60);
@@ -357,7 +357,7 @@ async function routes(request,env,context){
     return json({password_changed:true},200,{'Set-Cookie':'__Host-qrs_session=; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'});
   }
   if(path==='/api/reports'&&request.method==='GET'){
-    const p=await principal(request,env);requireScope(p,'scans:read');const rows=await query(env,"SELECT rowid AS report_id,created_at FROM api_requests WHERE user_id=? AND status='completed' AND operation_kind!='image' AND created_at>=? ORDER BY created_at DESC LIMIT 100",p.user_id,now()-90*86400).all();return json(rows.results);
+    const p=await principal(request,env);requireScope(p,'scans:read');const rows=await query(env,"SELECT rowid AS report_id,created_at,operation_kind FROM api_requests WHERE user_id=? AND status='completed' AND operation_kind!='image' AND created_at>=? ORDER BY created_at DESC,rowid DESC LIMIT 100",p.user_id,now()-90*86400).all();return json(rows.results);
   }
   if(/^\/api\/(?:v1\/)?reports\/\d+$/.test(path)&&request.method==='GET'){
     const p=api?apiPrincipal:await principal(request,env);requireScope(p,'scans:read');const reportID=Number(path.split('/').pop());if(!Number.isSafeInteger(reportID)||reportID<1)fail('invalid_report_id',400);await limitReportRead(request,env,p.user_id);const row=await query(env,"SELECT id,created_at FROM api_requests WHERE rowid=? AND user_id=? AND status='completed' AND operation_kind!='image'",reportID,p.user_id).first();

@@ -3,7 +3,10 @@ export async function billingUI(){
  const host=byId('billing');if(!host)return;
  const message=(text,error=false)=>status('billingMessage',text,error);
  async function refresh(){
-  const info=await api('/api/billing');host.hidden=!info.available;if(!info.available)return;
+  const info=await api('/api/billing');host.hidden=!info.available;
+  const link=document.querySelector('.section-tabs a[href="#billing"]');
+  if(link)link.hidden=host.hidden;
+  if(!info.available)return;
   byId('billingNote').textContent='Approved sandbox tester · no real payments';
   byId('billingPolicy').textContent='Stripe test mode. Fixture prices are for testing only. No automatic overage charges. '+info.monthly_credit_policy;
   byId('billingProducts').replaceChildren();

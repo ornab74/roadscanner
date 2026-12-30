@@ -10,7 +10,18 @@ const message=(m,error=false)=>status('settingsMessage',m,error);
 const protect=fn=>async()=>{try{await fn();}catch(e){message(e.message,true);}};
 const clearKey=()=>{currentKeyID=null;byId('apiKey').value='';byId('apiKey').type='password';byId('newKeyPanel').hidden=true;byId('showKey').textContent='Show key';};
 async function refresh(){
- const user=await requireSession();if(!user)return;byId('accountSummary').textContent=user.email;byId('planDetails').textContent=user.plan+' · '+(user.paid_credits??user.api_credits)+' paid credits'+(user.free_allowance?.enabled?' · '+user.free_allowance.browser_remaining+'/5 free browser scans today (UTC) · '+user.free_allowance.api_trial_remaining+'/3 API trial credits remaining · shared caps apply':'');
+ const user=await requireSession();
+ if(!user)return;
+ byId('accountSummary').textContent=user.email;
+ const paid = user.paid_credits ?? user.api_credits;
+ byId('planDetails').textContent=user.plan+' · '+paid+' paid credit'+(paid===1?'':'s');
+ const free=user.free_allowance;
+ byId('freeDetails').hidden=!free?.enabled;
+ if(free?.enabled) {
+   const remaining=(n,limit)=>Number.isInteger(limit)?n+'/'+limit:n;
+   byId('freeDetails').textContent=remaining(free.browser_remaining,free.browser_daily_limit)+' free scans today (UTC) · '+
+     remaining(free.api_trial_remaining,free.api_trial_limit)+' API trial credits left. Shared limits apply.';
+ }
  const [keys,securityKeys,sessions,activity]=await Promise.all([api('/api/keys'),api('/api/security/keys'),api('/api/security/sessions'),api('/api/security/activity')]);
  byId('keyCount').textContent=String(securityKeys.length);byId('sessionCount').textContent=String(sessions.length);
  byId('keysList').replaceChildren(...keys.map(k=>{const expired=k.expires_at&&k.expires_at<Date.now()/1000,revoked=!!k.revoked_at;return record(k.name+(revoked?' · Revoked':expired?' · Expired':''),'Created '+date(k.created_at)+' · Expires '+(k.expires_at?date(k.expires_at):'No expiry (legacy)')+' · Last used '+date(k.last_used_at)+' · Scopes: '+JSON.parse(k.scopes??'[]').join(', '),!revoked?action('Revoke',protect(async()=>{await verified(()=>api('/api/keys/'+encodeURIComponent(k.id),{method:'DELETE'}));if(currentKeyID===k.id)clearKey();message('API key revoked.');await refresh();})):null);}));

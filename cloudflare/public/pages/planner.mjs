@@ -1,123 +1,787 @@
-import {distance as endpointDistance} from './route-progress.mjs';
+import {distance} from './route-progress.mjs';
 import {quickStart} from './quick-start.mjs';
-import {routeComparison,objectiveLabels,truckReviewSummary,appendTruckReview} from './route-comparison.mjs';
+import {routeComparison,objectiveLabels} from './route-comparison.mjs';
 import {vehicleMapIcon,vehicleMarkerElement} from './vehicle-marker.mjs';
 import {mountVehicleGuidance} from './vehicle-guidance.mjs';
-import {quantumRibbon} from './quantum-ribbon.mjs';
 import {gpsGuidance,isPlannerFullscreen} from './gps-guidance.mjs';
 import {api,byId,bindLogout,requireSession} from './common.mjs';
 import {attachRadar} from './map-radar.mjs';
+import {plannerMap,readContextImage,fitView} from './planner-map.mjs';
+import {plannerReview} from './planner-review.mjs';
+import {sceneFields} from './scene-fields.mjs';
+import {parseCoordinates,scenePayload,notesForRequest,observationFields,hasObservation} from './planner-data.mjs';
+
 bindLogout();
-let workEnabled=true,planningModel='GPT-6 Luna';
-let comparison=null,alternativeLines=null,comparisonRunning=false,comparisonCanceled=false,planningBusy=false,balance=0,displayedReportID=null;
-let garageVehicles=[],map,base,ribbons,gps,quantum,ribbonRenderer,start=null,destination=null,startMarker,endMarker,pick=null,routeSections=[],contextImages=[],contextCaptions=[],endpointContext={},lastCapture=null,lastBody=null,lastIdem=null;
-const status=message=>{byId('plannerStatus').textContent=message;};
-const streetURL='https://tile.openstreetmap.org/{z}/{x}/{y}.png',satelliteURL='https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
-async function secure(path,body,idem){return api(path,{method:'POST',headers:{...(idem?{'Idempotency-Key':idem}:{})},body:JSON.stringify(body)});}
-let retryTiles=false;
-function layer(kind){retryTiles=false;if(base)map.removeLayer(base);base=L.tileLayer(kind==='satellite'?satelliteURL:streetURL,{maxZoom:19,crossOrigin:'anonymous',referrerPolicy:'strict-origin-when-cross-origin',attribution:kind==='satellite'?'Imagery © Esri, Maxar, Earthstar Geographics and the GIS User Community':'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'}).addTo(map);const current=base;
-
- current.on('tileerror',()=>{
-  if(base!==current||retryTiles)return;
-  retryTiles=true;
-  status('Map images unavailable. Select Streets or Satellite to retry.');
- });
- byId('streetLayer').setAttribute('aria-pressed',String(kind==='street'));byId('satelliteLayer').setAttribute('aria-pressed',String(kind==='satellite'));}
-function selectedVehicle(){return garageVehicles.find(v=>v.id===byId('routeVehicle').value)??null;}
-function vehiclePreview(){const v=selectedVehicle();mountVehicleGuidance(byId('routeVehiclePreview'),v);gps?.setVehicle(v);const preview=byId('routeVehiclePreview');preview.replaceChildren();if(v){const text=document.createElement('span');text.textContent=v.name+' · start preview; actual position requires GPS';preview.append(vehicleMarkerElement(v),text);}if(startMarker){startMarker.setIcon(v?vehicleMapIcon(v,0,'A'):L.divIcon({className:'',html:'<div class="point-marker">A</div>',iconSize:[30,30],iconAnchor:[15,15]}));}}
-function setPoint(kind,p,label,detail){const previous=kind==='start'?start:destination,changed=!previous||previous.latitude!==p.latitude||previous.longitude!==p.longitude;if(routeSections.length&&changed){routeSections=[];ribbons.clearLayers();comparison?.clear();alternativeLines?.clearLayers();map.closePopup();byId('analysisPanel').hidden=true;}if(changed)gps?.setRoute({status:'needs_context'});endpointContext[kind]=detail??'';const target=kind==='start'?'startPlace':'endPlace';if(kind==='start')start=p;else destination=p;byId(target).value=label??`${p.latitude.toFixed(6)}, ${p.longitude.toFixed(6)}`;const old=kind==='start'?startMarker:endMarker;if(old)map.removeLayer(old);const marker=L.marker([p.latitude,p.longitude],{draggable:!comparisonRunning&&!planningBusy&&!lastIdem,icon:kind==='start'&&selectedVehicle()?vehicleMapIcon(selectedVehicle(),0,'A'):L.divIcon({className:'',html:`<div class="point-marker ${kind==='start'?'':'end'}">${kind==='start'?'A':'B'}</div>`,iconSize:[30,30],iconAnchor:[15,15]})}).addTo(map);marker.on('dragend',()=>{const v=marker.getLatLng();setPoint(kind,{latitude:v.lat,longitude:v.lng});});if(kind==='start')startMarker=marker;else endMarker=marker;}
-function setPick(kind){pick=kind;byId('pickStart').setAttribute('aria-pressed',String(kind==='start'));byId('pickEnd').setAttribute('aria-pressed',String(kind==='destination'));if(map)map.getContainer().style.cursor=kind?'crosshair':'';}
-function placePicked(latlng){if(!pick)return false;const kind=pick;setPoint(kind,{latitude:latlng.lat,longitude:latlng.lng});setPick(null);status('Endpoint selected. Use Pick start or Pick destination to move another point.');return true;}
-function selectSection(entry,latlng){if(!entry)return;if(isPlannerFullscreen())byId('gpsFollow').checked=false;for(const item of routeSections){const active=item===entry;item.card.classList.toggle('selected',active);item.button.setAttribute('aria-pressed',String(active));item.ribbon.setStyle({weight:active?12:item.weight,opacity:active?1:.95});}entry.ribbon.bringToFront();entry.ribbon.openPopup(latlng??entry.ribbon.getBounds().getCenter());status(entry.street+' · '+entry.score+' · '+entry.reason);}
-window.addEventListener('qrs:inspect-section',event=>{const index=event.detail?.index;if(Number.isInteger(index)&&index>=0)selectSection(routeSections[index]);});
-function inspectMap(latlng){if(placePicked(latlng))return;const point=map.latLngToContainerPoint(latlng);let best=null,distance=24;for(const entry of routeSections){const coords=entry.ribbon.getLatLngs();for(let i=1;i<coords.length;i++){const a=map.latLngToContainerPoint(coords[i-1]),b=map.latLngToContainerPoint(coords[i]),dx=b.x-a.x,dy=b.y-a.y,t=Math.max(0,Math.min(1,((point.x-a.x)*dx+(point.y-a.y)*dy)/(dx*dx+dy*dy||1))),d=Math.hypot(point.x-a.x-t*dx,point.y-a.y-t*dy);if(d<distance){distance=d;best=entry;}}}if(best)selectSection(best,latlng);}
-
-function parsed(value){const m=/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/.exec(value);if(!m)return null;const p={latitude:Number(m[1]),longitude:Number(m[2])};if(Math.abs(p.latitude)>85||Math.abs(p.longitude)>180)throw Error('Coordinates must be latitude −85 to 85 and longitude −180 to 180.');return p;}
-function resolveCoordinates(){const a=parsed(byId('startPlace').value),b=parsed(byId('endPlace').value);if(a)setPoint('start',a);if(b)setPoint('destination',b);if(!start||!destination)throw Error('Choose both endpoints on the map, enter coordinates, or Find an address and select a result.');}
-function validateJourney(){resolveCoordinates();if(endpointDistance([start.longitude,start.latitude],[destination.longitude,destination.latitude])<1)throw Error('Start and destination are effectively the same point. Choose a distinct destination before planning.');}
-function fit(){resolveCoordinates();map.fitBounds([[start.latitude,start.longitude],[destination.latitude,destination.longitude]],{padding:[65,65],maxZoom:18});}
-for(const [button,kind,input,results] of [['findStart','start','startPlace','startResults'],['findEnd','destination','endPlace','endResults']]){
- let queryGeneration=0;
- byId(input).addEventListener('input',()=>{queryGeneration++;byId(results).replaceChildren();gps?.setRoute({status:'needs_context'});ribbons?.clearLayers();comparison?.clear();alternativeLines?.clearLayers();routeSections=[];map?.closePopup();if(kind==='start')start=null;else destination=null;});
- byId(button).onclick=async()=>{byId(button).disabled=true;try{const p=parsed(byId(input).value);if(p){setPoint(kind,p);map.setView([p.latitude,p.longitude],16);return;}status('Finding this place…');const query=byId(input).value,generation=++queryGeneration;const places=await secure('/api/route/geocode',{query});if(generation!==queryGeneration||byId(input).value!==query||planningBusy||comparisonRunning||lastIdem)return;byId(results).replaceChildren();if(!places.length)status('No house or street match. Include city, state and ZIP; or click the actual location on the map. The planner will not invent an address.');for(const p of places){const button=document.createElement('button');button.type='button';button.textContent=(p.accuracy_label?p.accuracy_label+' — ':'')+p.label+(p.unit_removed?' · unit number not located':'');button.onclick=()=>{if(generation!==queryGeneration||byId(input).value!==query||planningBusy||comparisonRunning||lastIdem)return;setPoint(kind,{latitude:p.latitude,longitude:p.longitude},p.label,[p.accuracy_label,p.unit_removed?'Unit/apartment number not located.':''].filter(Boolean).join('. '));map.setView([p.latitude,p.longitude],17);byId(results).replaceChildren();status((p.accuracy_label??'Endpoint selected')+'. Confirm or drag the pin to the actual entrance.'+(p.unit_removed?' Unit/apartment number was ignored for geocoding; include a directory or site plan for unit access.':''));};byId(results).append(button);}}catch(e){status(e.code==='geocoder_busy'?'The public place search is busy. Wait two seconds and try Find again.':e.message);}finally{byId(button).disabled=false;}};
-}
-for(const [button,kind] of [['inspectStartAccess','start'],['inspectEndAccess','destination']])byId(button).onclick=()=>{
- try{if(planningBusy||comparisonRunning)throw Error('Wait for the current planning request before inspecting an endpoint.');const input=byId(kind==='start'?'startPlace':'endPlace'),typed=parsed(input.value),point=typed??(kind==='start'?start:destination);if(!point)throw Error('Find or pick this endpoint first.');if(typed)setPoint(kind,typed);setPick(null);if(isPlannerFullscreen())byId('gpsFollow').checked=false;map.setView([point.latitude,point.longitude],19);status('Entrance close-up. Inspect the actual driveway and posted directions; drag the endpoint pin if needed before planning. No access or turn is verified.');}catch(e){status(e.message);}
-};
-byId('pickStart').onclick=()=>{setPick(pick==='start'?null:'start');status('Click the start point on the map.');};byId('pickEnd').onclick=()=>{setPick(pick==='destination'?null:'destination');status('Click the destination on the map.');};byId('fitRoute').onclick=()=>{try{fit();}catch(e){status(e.message);}};
-byId('useLocation').onclick=()=>{if(!navigator.geolocation){status('Location unavailable. Choose the start on the map or enter coordinates.');return;}navigator.geolocation.getCurrentPosition(p=>{setPoint('start',{latitude:p.coords.latitude,longitude:p.coords.longitude});map.setView([p.coords.latitude,p.coords.longitude],16);},()=>status('Location unavailable. Choose the start on the map or enter coordinates.'),{enableHighAccuracy:false,timeout:12000});};
-async function waitTiles(){await new Promise(r=>setTimeout(r,400));const imgs=[...byId('locationMap').querySelectorAll('.leaflet-tile-pane img.leaflet-tile')];await Promise.race([Promise.all(imgs.map(i=>i.complete?Promise.resolve():new Promise(r=>{i.addEventListener('load',r,{once:true});i.addEventListener('error',r,{once:true});}))),new Promise((_,reject)=>setTimeout(()=>reject(Error('Map tiles are taking too long. Try again after the map loads.')),15000))]);}
-async function capture(){await waitTiles();const rect=byId('locationMap').getBoundingClientRect(),scale=Math.min(1,1200/rect.width,1000/rect.height),canvas=document.createElement('canvas');canvas.width=Math.round(rect.width*scale);canvas.height=Math.round(rect.height*scale);const ctx=canvas.getContext('2d');ctx.fillStyle='#edf0e8';ctx.fillRect(0,0,canvas.width,canvas.height);let count=0;for(const img of byId('locationMap').querySelectorAll('.leaflet-tile-pane img.leaflet-tile')){const r=img.getBoundingClientRect();if(!img.complete||!img.naturalWidth||r.right<rect.left||r.left>rect.right||r.bottom<rect.top||r.top>rect.bottom)continue;ctx.drawImage(img,(r.left-rect.left)*scale,(r.top-rect.top)*scale,r.width*scale,r.height*scale);count++;}if(!count)throw Error('No map imagery loaded. Cannot create a route from an empty map.');for(const [p,name,color] of [[start,'A','#49c2ff'],[destination,'B','#b6ed80']])if(p){const v=map.latLngToContainerPoint([p.latitude,p.longitude]);ctx.beginPath();ctx.arc(v.x*scale,v.y*scale,12,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();ctx.fillStyle='#07111e';ctx.font='bold 14px sans-serif';ctx.fillText(name,v.x*scale-5,v.y*scale+5);}let data;try{data=canvas.toDataURL('image/jpeg',.78);}catch{throw Error('This imagery provider does not allow map capture. Switch map layers or upload a screenshot.');}const b=map.getBounds();return {image:data,width:canvas.width,height:canvas.height,bounds:{north:b.getNorth(),south:b.getSouth(),east:b.getEast(),west:b.getWest()}};}
-function previews(){byId('imagePreviews').replaceChildren();for(const image of contextImages){const img=document.createElement('img');img.src=image;img.alt='Endpoint context image';byId('imagePreviews').append(img);}byId('imageCount').textContent=contextImages.length+' / 2 context images';}
-byId('prepareAtlas').onclick=async()=>{const button=byId('prepareAtlas');planningBusy=true;planningButtons();button.disabled=true;try{resolveCoordinates();status('Preparing endpoint street/satellite views and corridor panels without a model call…');const result=await secure('/api/route/atlas',{start,destination,mode:byId('travelMode').value});renderImagery(result);byId('analysisPanel').hidden=false;byId('routeSummary').textContent='Automatic imagery preview. No model analysis or scan credit used.';status('Captured '+result.imagery_manifest.length+' automatic views. '+result.imagery_warnings.join('. '));}catch(e){status(e.message);}finally{planningBusy=false;planningButtons();}};
-byId('captureEndpoint').onclick=async()=>{if(contextImages.length>=2){status('Two context images already selected. Clear images to replace them.');return;}try{const c=await capture();contextImages.push(c.image);contextCaptions.push('Captured endpoint map bounds '+JSON.stringify(c.bounds));previews();status('Endpoint view captured. Add a site plan/directory for apartment numbers not visible from above.');}catch(e){status(e.message);}};
-byId('contextImages').onchange=async e=>{try{for(const file of [...e.target.files].slice(0,2-contextImages.length)){if(!['image/png','image/jpeg'].includes(file.type)||file.size>10000000){status('Use PNG/JPEG images under 10 MB.');continue;}const image=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file);});const img=new Image();img.src=image;await img.decode();const canvas=document.createElement('canvas'),scale=Math.min(1,1200/img.width,1200/img.height);canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);contextImages.push(canvas.toDataURL('image/jpeg',.8));contextCaptions.push('User-supplied endpoint image');}previews();}catch(error){status('This image could not be read. Use a valid PNG or JPEG.');}finally{e.target.value='';}};
-byId('clearImages').onclick=()=>{contextImages=[];contextCaptions=[];previews();};
-function color(score){if(score===null)return '#8796ac';const a=score<50?[67,209,122]:[246,196,84],b=score<50?[246,196,84]:[255,106,106],t=score<50?score/50:(score-50)/50;return '#'+a.map((v,i)=>Math.round(v+(b[i]-v)*t).toString(16).padStart(2,'0')).join('');}
-function list(id,items){byId(id).replaceChildren();for(const item of items){const li=document.createElement('li');li.textContent=item;byId(id).append(li);}}
-function renderImagery(result){
- const wrap=byId('autoImagery');wrap.replaceChildren();
- for(const f of result.imagery_manifest??[]){const card=document.createElement('button'),img=document.createElement('img'),label=document.createElement('span');card.type='button';card.className='auto-frame';img.src=f.preview_url;img.alt=f.role;img.loading='lazy';label.textContent=f.role;card.append(img,label);card.onclick=()=>{map.fitBounds([[f.bounds.south,f.bounds.west],[f.bounds.north,f.bounds.east]],{padding:[15,15],maxZoom:19});if(f.kind==='satellite')layer('satellite');else layer('street');byId('locationMap').scrollIntoView({behavior:'smooth',block:'center'});};wrap.append(card);}
- byId('autoImageryStatus').textContent=(result.imagery_manifest?.length??0)+' automatically captured map views. '+(result.imagery_warnings??[]).join('. ');
-}
-function scoreBreakdown(section){const c=section.risk_components;if(!c)return '';return [['geometry','Road geometry'],['maneuver','Maneuver'],['weather','Weather'],['vehicle','Vehicle exposure'],['uncertainty','Uncertainty']].map(([key,label])=>label+' '+c[key]+'/100').join(' · ');}
-function render(result,keepComparison=false){displayedReportID=result.report_id??null;if(!keepComparison){comparison?.clear();alternativeLines?.clearLayers();}setPick(null);routeSections=[];ribbons.clearLayers();const fringes=[];if(result.start&&result.destination){setPoint('start',result.start);setPoint('destination',result.destination);}byId('analysisPanel').hidden=false;byId('routeModel').textContent=result.model_used+(result.map_excellence_version?' · MAP EXCELLENCE':'')+' · VISUAL PROPOSAL · Requested: '+(objectiveLabels[result.objective??'balanced']??'Balanced');gps?.setRoute(result);renderImagery(result);byId('routeSummary').textContent=result.summary;truckReviewSummary(byId('truckRouteReview'),result.truck_turn_review);byId('sectionSteps').replaceChildren();for(const [index,s] of (result.segments??[]).entries()){const c=color(s.risk_score),coords=s.geometry.coordinates.map(p=>[p[1],p[0]]);const mapped=s.geometry_provenance==='IMPORTED';L.polyline(coords,{renderer:ribbonRenderer,interactive:false,color:'#06101c',weight:mapped?20:5,opacity:.65}).addTo(ribbons);if(mapped){const fringe=L.polyline(coords,{renderer:ribbonRenderer,interactive:false,color:'#9f95ef',weight:15,opacity:.25}).addTo(ribbons);fringes.push({layer:fringe,unknown:s.risk_score===null});}const ribbon=L.polyline(coords,{bubblingMouseEvents:false,renderer:ribbonRenderer,color:mapped?c:'#8796ac',weight:mapped?8:3,opacity:.95,dashArray:!mapped||s.risk_score===null?'6 8':null}).addTo(ribbons);const card=document.createElement('article'),button=document.createElement('button'),reason=document.createElement('p'),meta=document.createElement('small');card.className='section-step';card.style.setProperty('--section-color',c);button.type='button';button.textContent=(index+1)+'. '+s.instruction;button.onclick=()=>{selectSection(entry);map.fitBounds(ribbon.getBounds(),{padding:[60,60],maxZoom:18});byId('locationMap').scrollIntoView({behavior:'smooth',block:'center'});};reason.textContent=s.risk_reason;meta.textContent=(s.street||'Road connector (name unavailable)')+' · '+(s.risk_score===null?'Unknown severity':s.risk_score+'/100 modeled caution')+' · '+(({weather_estimate:'Weather-informed',map_context:'Map context',illustrative_baseline:'Illustrative baseline'})[s.score_basis]??s.evidence.replaceAll('_',' '));const scoreBadge=document.createElement('strong');scoreBadge.className='section-risk-score';scoreBadge.textContent=s.risk_score===null?'Unscored':s.risk_score+'/100';scoreBadge.title=({weather_estimate:'Weather-informed model',map_context:'Map-context model',illustrative_baseline:'Illustrative baseline; current conditions may be unknown'})[s.score_basis]??'Modeled caution';card.append(scoreBadge,button,reason,meta);byId('sectionSteps').append(card);const popup=document.createElement('div');popup.textContent=button.textContent+' — '+meta.textContent+' — '+s.risk_reason;const breakdown=scoreBreakdown(s);if(breakdown){const p=document.createElement('p');p.className='risk-breakdown';p.textContent=breakdown;card.append(p);const detail=document.createElement('p');detail.textContent=breakdown;popup.append(detail);}appendTruckReview(card,popup,result.truck_turn_review?.sections.find(r=>r.section_id===s.id));ribbon.bindPopup(popup,{className:'route-risk-popup',maxWidth:360});const entry={ribbon,card,button,street:s.street||'Road connector',score:s.risk_score===null?'Unscored':s.risk_score+'/100 modeled caution',reason:s.risk_reason,weight:mapped?8:3};routeSections.push(entry);ribbon.on('click',event=>{if(!placePicked(event.latlng))selectSection(entry,event.latlng);});}quantum?.bind(result,fringes);if(result.segments?.length)map.fitBounds(ribbons.getBounds(),{padding:[35,35]});byId('routeWeather').replaceChildren();for(const sample of result.weather??[]){const chip=document.createElement('span'),w=sample.estimate;chip.textContent=w?`${sample.latitude.toFixed(2)}, ${sample.longitude.toFixed(2)} · ${w.temperature_c}°C · ${w.precipitation_mm}mm/${w.precipitation_period_hours}h · wind ${w.wind_speed_ms}m/s · valid ${new Date(w.valid_at).toLocaleTimeString()}`:'Weather unavailable at one corridor sample';byId('routeWeather').append(chip);}list('endpointGuidance',result.endpoint_guidance??[]);list('routeLimitations',result.limitations??[]);if(result.geometry_alignment?.status!=='matched'&&result.status==='proposal')status('Older unaligned proposal shown as a dashed guide. Re-analyze for mapped road geometry; GPS guidance is unavailable for this report.');else if(result.status==='proposal'&&result.segments?.some(s=>s.risk_score===null))status('This saved report uses older scoring. Re-analyze to apply the new section scores and street-label recovery.');else if(result.status==='proposal'&&result.risk_scoring?.version!=='section-components-v2')status('This saved report uses older scoring. Plan again for the new section-by-section scoring breakdown. Click a ribbon to inspect this report.');else status(result.status==='needs_context'?'Route not completed: '+(result.summary?.trim()||'Review the route details requested below.')+' The admitted paid credit or free attempt was used because provider work ran.'+(result.alignment_failure&&/^[a-f0-9-]{36}$/.test(result.operation_id??'')?' Reference: '+result.operation_id+' ('+result.alignment_failure.code+').':''):'Visual route proposal ready. Review every section and actual street access before travel.');}
-function planningButtons(){const locked=planningBusy||comparisonRunning||!!lastIdem;for(const control of document.querySelectorAll('#journeyInputs input,#journeyInputs select,#journeyInputs textarea,#journeyInputs button,#endpointVision input,#endpointVision button'))if(control.id!=='analyzeRoute')control.disabled=locked;for(const marker of [startMarker,endMarker])if(marker?.dragging){if(locked)marker.dragging.disable();else marker.dragging.enable();}if(locked)setPick(null);byId('analyzeRoute').disabled=planningBusy||comparisonRunning||(!lastIdem&&(!workEnabled||balance<1));byId('compareRoutes').disabled=!workEnabled||planningBusy||comparisonRunning||!!lastIdem||balance<4||byId('travelMode').value!=='driving';}
-document.addEventListener('qrs-site-config',event=>{workEnabled=event.detail.routes_available!==false;planningModel=event.detail.route_model==='gpt-6-luna'?'GPT-6 Luna':event.detail.route_model??'GPT-6 Luna';if(!lastIdem)byId('analyzeRoute').textContent='Plan with '+planningModel+' · 1 credit';planningButtons();});
-async function account(){const u=await requireSession();if(u){balance=u.browser_scan_credits??u.api_credits;byId('creditBalance').textContent=balance+' scans available'+(u.free_allowance?.enabled?' · '+u.free_allowance.browser_remaining+' free today':'');planningButtons();}return u;}
-byId('analyzeRoute').onclick=async()=>{const button=byId('analyzeRoute');planningBusy=true;planningButtons();try{let body;if(lastIdem&&lastBody){body=JSON.parse(lastBody);}else{validateJourney();layer('street');fit();status('Capturing a labeled street overview…');lastCapture=await capture();const notes=[...Object.entries(endpointContext).filter(([,v])=>v).map(([k,v])=>k+' endpoint geocoding: '+v),byId('routeNotes').value,...contextCaptions].filter(Boolean).join('\n').slice(0,1200);body={start,destination,objective:byId('routeObjective').value,mode:byId('travelMode').value,notes,map:lastCapture,context_images:contextImages,...(byId('routeVehicle').value?{vehicle_id:byId('routeVehicle').value}:{})};lastBody=JSON.stringify(body);lastIdem=crypto.randomUUID();}status('Map Excellence: automatically zooming into start/destination streets and satellite views, assembling corridor panels, then asking '+planningModel+' to map the route. This can take up to three minutes.');const result=await secure('/api/route/analyze',body,lastIdem);render(result);lastIdem=null;lastBody=null;button.textContent='Plan with '+planningModel+' · 1 credit';await account();await reports();}catch(e){status(e.message);if(e.code==='route_analysis_failed'||(e.status&&e.status!==409)){lastIdem=null;lastBody=null;}else if(lastIdem){button.textContent='Check pending analysis';}}finally{planningBusy=false;planningButtons();}};
-
-byId('stopComparison').onclick=()=>{comparisonCanceled=true;byId('stopComparison').disabled=true;status('Stopping after the current requests finish. Completed proposals remain available.');};
-byId('compareRoutes').onclick=async()=>{
- if(comparisonRunning||planningBusy||lastIdem||balance<4)return;
- comparisonRunning=true;comparisonCanceled=false;setPick(null);comparison.begin();alternativeLines.clearLayers();planningButtons();
- const controls=new Map([...document.querySelectorAll('.planner-panel input,.planner-panel select,.planner-panel textarea,.planner-panel button')].filter(e=>e.id!=='stopComparison').map(e=>[e,e.disabled]));for(const element of controls.keys())element.disabled=true;
- byId('stopComparison').hidden=false;byId('stopComparison').disabled=false;let completed=0,success=0;const failures=[];
- try{
-  validateJourney();layer('street');fit();status('Capturing one overview for all four objectives…');const captureMap=await capture();
-  const notes=[...Object.entries(endpointContext).filter(([,v])=>v).map(([k,v])=>k+' endpoint geocoding: '+v),byId('routeNotes').value,...contextCaptions].filter(Boolean).join('\n').slice(0,1200);
-  const body={start,destination,mode:byId('travelMode').value,notes,map:captureMap,context_images:contextImages,...(byId('routeVehicle').value?{vehicle_id:byId('routeVehicle').value}:{})},queue=['fastest','simplest','caution','fuel'];
-  const run=async()=>{while(queue.length&&!comparisonCanceled){const objective=queue.shift();try{const result=await secure('/api/route/analyze',{...body,objective},crypto.randomUUID());if(result.status==='proposal'&&result.geometry_alignment?.status==='matched'){success++;comparison.add(result);}else failures.push((objectiveLabels[objective]??objective)+': '+(result.summary??'No supported mapped proposal.')+(result.alignment_failure&&/^[a-f0-9-]{36}$/.test(result.operation_id??'')?' Reference: '+result.operation_id+' ('+result.alignment_failure.code+').':''));}catch(error){failures.push((objectiveLabels[objective]??objective)+': '+error.message);}finally{completed++;comparison.progress(completed+'/4 attempts finished · '+success+' saved proposals.'+(failures.length?' '+failures.join(' '):''));}}};
-  await Promise.all([run(),run()]);comparison.progress((comparisonCanceled?'Comparison stopped. ':'Comparison complete. ')+success+' saved proposals; identical paths are merged. '+failures.join(' '));
-  status(success+' proposals completed. Select a comparison card to review its mapped route, scores and truck turns. Each successful proposal used one credit.');
- }catch(error){comparison.progress('Comparison could not finish: '+error.message);status(error.message);}
- finally{comparisonRunning=false;for(const [element,disabled] of controls)element.disabled=disabled;startMarker?.dragging?.enable();endMarker?.dragging?.enable();byId('stopComparison').hidden=true;planningButtons();try{await account();await reports();}catch(error){status('Comparison finished. Refresh account/history when connected: '+error.message);}}
-};
-
-async function reports(){const rows=await api('/api/reports');byId('savedReports').replaceChildren();for(const r of rows.slice(0,20)){const button=document.createElement('button');button.type='button';button.textContent=new Date(r.created_at*1000).toLocaleString();button.onclick=async()=>{try{const report=await api('/api/reports/'+r.report_id);if(report.provenance?.source==='llm_visual_proposal')render(report);else{comparison?.clear();alternativeLines?.clearLayers();routeSections=[];ribbons.clearLayers();gps?.setRoute({status:'needs_context'});byId('analysisPanel').hidden=false;byId('routeSummary').textContent=report.result;byId('sectionSteps').replaceChildren();byId('routeWeather').replaceChildren();byId('endpointGuidance').replaceChildren();byId('routeLimitations').replaceChildren();status('Saved scene assessment; no mapped route geometry.');}}catch(e){status(e.message);}};byId('savedReports').append(button);}}
-byId('travelMode').onchange=()=>{comparison?.clear();alternativeLines?.clearLayers();gps?.setRoute({status:'needs_context'});planningButtons();status('Travel mode changed. Request a new proposal; four-way fuel comparison is available for driving.');};
-byId('routeObjective').onchange=()=>status('Planning preference changed. Request a new proposal to apply it; the saved route is unchanged.');
-byId('routeVehicle').onchange=()=>{comparison?.clear();alternativeLines?.clearLayers();vehiclePreview();lastIdem=null;lastBody=null;gps?.setRoute({status:'needs_context'});status('Vehicle profile changed. Re-analyze the route to apply its constraints.');};
-byId('refreshReports').onclick=()=>reports().catch(e=>status(e.message));byId('closeAnalysis').onclick=()=>{byId('analysisPanel').hidden=true;};byId('streetLayer').onclick=()=>layer('street');byId('satelliteLayer').onclick=()=>layer('satellite');byId('fullscreen').onclick=async()=>{const main=document.querySelector('.planner-content');if(document.fullscreenElement){await document.exitFullscreen();}else if(main.classList.contains('app-fullscreen')){main.classList.remove('app-fullscreen');}else{try{await main.requestFullscreen();}catch{main.classList.add('app-fullscreen');}}window.dispatchEvent(new Event('plannerfullscreenchange'));};
-function fullscreenChanged(){showLayers(false);byId('fullscreen').textContent=isPlannerFullscreen()?'Exit full screen':'Full screen';setTimeout(()=>map?.invalidateSize(),100);}
-document.addEventListener('fullscreenchange',fullscreenChanged);window.addEventListener('plannerfullscreenchange',fullscreenChanged);
-
-const layersButton=byId('mapLayers');
-function showLayers(open){
- layersButton.setAttribute('aria-expanded',String(open));
- layersButton.parentElement.classList.toggle('layers-open',open);
-}
-layersButton.onclick=()=>showLayers(layersButton.getAttribute('aria-expanded')!=='true');
-window.addEventListener('online',()=>{
- if(base&&retryTiles){retryTiles=false;base.redraw();}
+const panel = document.querySelector('.planner-panel');
+const main = document.querySelector('.planner-content');
+const start = {key:'start', field:byId('startPlace'), results:byId('startResults'), button:byId('findStart'), pin:byId('pickStart')};
+const end = {key:'destination', field:byId('endPlace'), results:byId('endResults'), button:byId('findEnd'), pin:byId('pickEnd')};
+const endpoints = [start,end];
+const tabs = ['route','scene','reports'];
+let map, basemap, review, gps, comparison, alternatives;
+let mode = 'route', ready = false, balance = 0, free = null, config = {}, vehicles = [];
+let pick = null, task = '', pending = null, stopRequested = false, locating = false;
+let history = [], historyGeneration = 0, historyLimit = 20, images = [], locationGeneration = 0;
+const locked = () => !ready || !!task || !!pending;
+const isScene = () => mode === 'scene';
+const selectedVehicle = () => !isScene() && byId('travelMode').value === 'driving' ?
+  vehicles.find(v => v.id === byId('routeVehicle').value) : null;
+const read = path => api(path,{signal:AbortSignal.timeout(15000)});
+const post = (path,body,key) => api(path,{
+  method:'POST',body:JSON.stringify(body),headers:key ? {'Idempotency-Key':key} : {},
+  signal:AbortSignal.timeout(key ? 210000 : path.endsWith('/atlas') ? 90000 : 20000)
 });
-async function loadPlanner(){
- const retry=byId('retryPlanner');
- retry.hidden=true;
- status('Loading planner…');
- let user;
- try{user=await account();}
- catch{
-  status('Could not load your account. Check your connection and retry.');
-  retry.hidden=false;
-  return;
- }
- if(!user)return;
- map=L.map('locationMap',{preferCanvas:true}).setView([40.758,-73.9855],13);layer('street');alternativeLines=L.featureGroup().addTo(map);ribbons=L.featureGroup().addTo(map);comparison=routeComparison(byId('routeComparison'),(result,options)=>{if(displayedReportID!==result.report_id)render(result,true);alternativeLines.clearLayers();for(const other of options){if(other.report_id===result.report_id)continue;for(const section of other.segments)L.polyline(section.geometry.coordinates.map(p=>[p[1],p[0]]),{interactive:false,color:'#8faacb',weight:5,opacity:.4,dashArray:'7 9'}).addTo(alternativeLines);}ribbons.bringToFront();});ribbonRenderer=L.svg({padding:.5});quantum=quantumRibbon();map.on('click',e=>inspectMap(e.latlng));const radar=byId('radarToggle');
- radar.checked=radar.checked||!(matchMedia('(max-width: 850px), (pointer: coarse)').matches||navigator.connection?.saveData);
- attachRadar(map);gps=gpsGuidance(map);reports().catch(()=>{byId('savedReports').textContent='Reports unavailable. Try Refresh.';});
-const garage=await api('/api/garage/vehicles').catch(()=>({vehicles:[],unavailable:true,active_vehicle_id:null}));garageVehicles=garage.vehicles;for(const vehicle of garage.vehicles.filter(v=>['car','motorcycle','truck'].includes(v.kind))){const option=document.createElement('option');option.value=vehicle.id;option.textContent=vehicle.name+' · '+vehicle.kind;byId('routeVehicle').append(option);}if([...byId('routeVehicle').options].some(o=>o.value===garage.active_vehicle_id))byId('routeVehicle').value=garage.active_vehicle_id;vehiclePreview();quickStart().catch(()=>{});status(garage.unavailable?'Garage unavailable. Reload before planning with a saved vehicle.':'Choose start and destination. Use Streets for route context and Satellite for entrances.');
+
+function status(text = '', tone = 'info') {
+  byId('plannerStatus').textContent = text;
+  byId('feedback').hidden = !text;
+  byId('feedback').dataset.tone = tone;
+  byId('dismissStatus').hidden = tone === 'busy' || !ready;
+  byId('feedback').scrollTop = 0;
 }
-function startPlanner(){loadPlanner().catch(e=>status(e.message));}
-byId('retryPlanner').onclick=startPlanner;
-startPlanner();
+byId('dismissStatus').onclick = () => status();
+function showMap(visible = true) {
+  main.classList.toggle('editor-expanded',!visible);
+  const toggle = byId('toggleMap');
+  toggle.setAttribute('aria-expanded',String(visible));
+  toggle.title = visible ? 'Hide map' : 'Show map';
+  toggle.setAttribute('aria-label',toggle.title);
+  if (!visible) {
+    setPick(null);
+    basemap.layers(false);
+  }
+}
+byId('toggleMap').onclick = () => showMap(main.classList.contains('editor-expanded'));
+function setPick(ep) {
+  pick = ep;
+  for (const point of endpoints) point.pin.setAttribute('aria-pressed',String(ep === point));
+  byId('pickHint').hidden = !ep;
+  if (ep) {
+    showMap();
+    byId('pickText').textContent = 'Tap the map to set '+(ep === start ? 'A' : 'B')+'.';
+    basemap.layers(false);
+  }
+  if (map) map.getContainer().style.cursor = ep ? 'crosshair' : '';
+}
+function updateControls() {
+  const busy = locked();
+  const driving = byId('travelMode').value === 'driving';
+  byId('journeyInputs').disabled = busy;
+  byId('useLocation').disabled = locating;
+  byId('endPending').hidden = !pending || !!task;
+  byId('routeVehicle').disabled = !driving;
+  byId('routeObjective').querySelector('option[value=fuel]').disabled = !driving;
+  byId('swapPoints').disabled = !start.field.value && !end.field.value;
+  byId('clearImages').hidden = !images.length;
+  byId('contextImages').disabled = byId('captureEndpoint').disabled = images.length >= 2;
+  for (const ep of endpoints) if (ep.marker?.dragging) {
+    if (busy || isPlannerFullscreen()) ep.marker.dragging.disable();
+    else ep.marker.dragging.enable();
+  }
+  if (busy) setPick(null);
+  for (const tab of tabs) byId(tab+'Tab').disabled = busy;
+  byId('closeAnalysis').disabled = byId('reopenReview').disabled = busy;
+  byId('showGuidance').disabled = busy;
+  byId('refreshReports').disabled = busy;
+  byId('savedReports').inert = busy;
+  byId('toggleMap').disabled = byId('fullscreen').disabled = busy;
+  byId('fitRoute').disabled = busy || !endpoints.some(ep=>ep.field.value.trim());
+  byId('fitRoute').hidden = isPlannerFullscreen() && !start.point && !end.point;
+  const unavailable = isScene() ? !byId('sceneModel').value : config.routes_available === false;
+  byId('analyzeRoute').disabled = !ready || !!task || (!pending && (balance < 1 || unavailable || config.work_paused));
+  byId('analyzeRoute').setAttribute('aria-busy',String(task === 'scan'));
+  byId('actionLabel').textContent = task === 'scan' ? 'Analyzing…' : pending ? 'Check pending scan' : isScene() ? 'Scan scene' : 'Plan route';
+  byId('analyzeRoute').querySelector('.cost').hidden = !!pending || task === 'scan';
+  byId('compareRoutes').hidden = isScene() || !driving || !!pending;
+  byId('compareRoutes').disabled = busy || unavailable || !!config.work_paused || balance < 4;
+  byId('stopComparison').hidden = task !== 'compare';
+  byId('stopComparison').disabled = stopRequested;
+  byId('allowance').textContent = !ready ? '' : config.work_paused || unavailable ?
+    (isScene() ? 'Scene scans are unavailable right now.' : 'New route plans are paused. Saved reports are still available.') :
+    balance < 1 ? 'No scans available. Check your account for limits and allowances.' :
+    (free?.enabled ? free.browser_remaining+' free today · resets at midnight UTC. Shared limits apply. Failed free attempts count.' : balance+' scans available.')+
+    (!isScene() && driving && balance < 4 ? ' Comparing routes requires four available scans.' : '');
+  byId('modelName').textContent = !config.route_model || config.route_model === 'gpt-6-luna' ? 'GPT-6 Luna' : config.route_model;
+}
+function cancelLookups() {
+  locationGeneration++;
+  locating = false;
+  byId('useLocation').disabled = false;
+  for (const ep of endpoints) {
+    ep.generation++;
+    ep.results.replaceChildren();
+    ep.button.disabled = false;
+  }
+}
+function begin(name, text) {
+  task = name;
+  if (['capture','atlas','scan','compare','report'].includes(name)) showMap();
+  cancelLookups();
+  updateControls();
+  status(text,'busy');
+}
+function finish() {
+  task = '';
+  updateControls();
+}
+document.addEventListener('qrs-site-config', event => {config = event.detail; updateControls();});
+async function account() {
+  const user = await requireSession();
+  if (!user) return null;
+  balance = user.browser_scan_credits ?? user.api_credits ?? 0;
+  free = user.free_allowance;
+  byId('creditBalance').textContent = balance+(balance === 1 ? ' scan' : ' scans');
+  byId('creditBalance').title = 'Account and scan allowance';
+  updateControls();
+  return user;
+}
+function activeTab(tab, sync = true) {
+  for (const id of tabs) byId(id+'Tab').setAttribute('aria-pressed',String(tab === id));
+  const hash = tab === 'route' ? '' : '#'+tab;
+  if (sync && location.hash !== hash) window.history.replaceState(null,'',location.pathname+location.search+hash);
+}
+function showReview(focus = true) {
+  if (isPlannerFullscreen() || pending) return;
+  activeTab(mode);
+  showMap();
+  byId('editor').hidden = byId('historyPanel').hidden = byId('reopenReview').hidden = true;
+  byId('review').hidden = false;
+  if (focus) {
+    panel.scrollTop = 0;
+    byId('reviewHeading').focus({preventScroll:true});
+  }
+}
+function showEditor() {
+  byId('review').hidden = byId('historyPanel').hidden = true;
+  byId('editor').hidden = false;
+  byId('reopenReview').hidden = !review?.current;
+  panel.scrollTop = 0;
+}
+function clearReview() {
+  if (!review || (!review.current && byId('routeComparison').hidden)) return;
+  review.clear();
+  comparison.clear();
+  alternatives.clearLayers();
+  gps.setRoute(null);
+  byId('reopenReview').hidden = true;
+  if (!byId('review').hidden) showEditor();
+}
+function showTab(tab, sync = true) {
+  if (locked()) return;
+  cancelLookups();
+  status();
+  setPick(null);
+  if (tab === 'reports') {
+    byId('historyPanel').hidden = false;
+    byId('editor').hidden = byId('review').hidden = byId('reopenReview').hidden = true;
+    panel.scrollTop = 0;
+  } else {
+    if (tab !== mode) {
+      clearReview();
+      mode = tab;
+      vehiclePreview();
+    }
+    byId('editorTitle').textContent = isScene() ? 'Scan a scene' : 'Plan a route';
+    byId('startLabel').textContent = isScene() ? 'Observation point' : 'Start';
+    byId('sceneForm').hidden = !isScene();
+    byId('analyzeRoute').setAttribute('aria-describedby','allowance '+(isScene()?'sceneDisclosure':'routeDisclosure'));
+    for (const id of ['routeForm','routeDisclosure','planInfo','endpointTip']) byId(id).hidden = isScene();
+    byId('analyzeRoute').querySelector('use').setAttribute('href','/images/tools.svg#'+(isScene()?'scan':'route'));
+    showEditor();
+  }
+  activeTab(tab,sync);
+  updateControls();
+}
+for (const tab of tabs) byId(tab+'Tab').onclick = () => showTab(tab);
+const selectedTab = () => ['#scene','#reports'].includes(location.hash) ? location.hash.slice(1) : 'route';
+window.addEventListener('hashchange',() => {if (ready && !locked() && !isPlannerFullscreen()) showTab(selectedTab());});
+byId('closeAnalysis').onclick = () => {status(); showEditor(); start.field.focus({preventScroll:true});};
+byId('reopenReview').onclick = () => showReview();
+function icon(ep) {
+  if (ep === start && selectedVehicle()) return vehicleMapIcon(selectedVehicle(),0,'A');
+  const badge = document.createElement('div');
+  badge.className = 'point-marker'+(ep === end ? ' end' : '');
+  badge.textContent = ep === start ? 'A' : 'B';
+  return L.divIcon({className:'',html:badge,iconSize:[32,32],iconAnchor:[16,16]});
+}
+function vehiclePreview() {
+  const vehicle = selectedVehicle();
+  const walking = byId('travelMode').value === 'walking';
+  const host = byId('routeVehiclePreview');
+  host.replaceChildren();
+  mountVehicleGuidance(host,vehicle);
+  byId('routeVehiclePreviewGuidance').hidden = !vehicle;
+  if (vehicle) host.append(vehicleMarkerElement(vehicle),document.createTextNode(vehicle.name+' · start pin, not a GPS fix'));
+  else if (walking) host.textContent = 'Walking routes do not use garage vehicles.';
+  optionsSummary();
+  gps?.setVehicle(vehicle);
+  start.marker?.setIcon(icon(start));
+}
+function optionsSummary() {
+  const walking = byId('travelMode').value === 'walking';
+  byId('optionsSummary').textContent = (walking ? 'Walking' : selectedVehicle()?.name ?? 'Generic')+
+    (byId('routeNotes').value.trim() ? ' + notes' : '');
+}
+function removePoint(ep) {
+  ep.generation++;
+  ep.results.replaceChildren();
+  ep.button.disabled = false;
+  if (ep === start) {
+    locationGeneration++;
+    locating = false;
+    byId('useLocation').disabled = false;
+  }
+  if (ep.marker) map.removeLayer(ep.marker);
+  ep.marker = null;
+  ep.point = null;
+  ep.context = '';
+}
+function setPoint(ep, point, label, context = '') {
+  removePoint(ep);
+  ep.field.value = label ?? point.latitude.toFixed(6)+', '+point.longitude.toFixed(6);
+  ep.point = point;
+  ep.context = context;
+  ep.marker = L.marker([point.latitude,point.longitude],{
+    draggable:!locked() && !isPlannerFullscreen(),icon:icon(ep),title:ep === start ? 'A · Start' : 'B · Destination'
+  }).addTo(map);
+  ep.marker.on('dragend',() => {
+    const value = ep.marker.getLatLng().wrap();
+    if (Math.abs(value.lat)>85) {
+      ep.marker.setLatLng([ep.point.latitude,ep.point.longitude]);
+      status('Move the pin between latitudes −85 and 85.','error');
+      return;
+    }
+    clearReview();
+    setPoint(ep,{latitude:value.lat,longitude:value.lng});
+    status();
+  });
+  updateControls();
+}
+function resolve(ep) {
+  if (!ep.point) {
+    const typed = parseCoordinates(ep.field.value);
+    if (!typed) {
+      ep.field.focus();
+      throw Error('Choose '+(ep === start ? 'point A' : 'destination B')+' on the map, enter coordinates, or search and select a result.');
+    }
+    setPoint(ep,typed);
+  }
+  return ep.point;
+}
+function validateJourney() {
+  const a = resolve(start), b = resolve(end);
+  if (distance([a.longitude,a.latitude],[b.longitude,b.latitude]) < 1) throw Error('Start and destination are too close. Choose a different destination.');
+}
+function fit() {
+  showMap();
+  const points = endpoints.filter(ep => ep.point).map(({point:p}) => [p.latitude,p.longitude]);
+  if (!points.length) throw Error('Select a point to center the map.');
+  fitView(map,points,points.length === 1 ? 16 : 18);
+}
+function choose(ep,point,label,context) {
+  clearReview();
+  setPick(null);
+  setPoint(ep,point,label,context);
+  fit();
+}
+function placePicked(latlng) {
+  if (!pick || locked()) return false;
+  const point = latlng.wrap();
+  if (Math.abs(point.lat)>85) {status('Choose a point between latitudes −85 and 85.','error');return true;}
+  const ep = pick;
+  clearReview();
+  setPoint(ep,{latitude:point.lat,longitude:point.lng});
+  setPick(null);
+  status();
+  return true;
+}
+for (const ep of endpoints) {
+  ep.generation = 0;
+  ep.field.addEventListener('input',() => {
+    removePoint(ep);
+    clearReview();
+    setPick(null);
+    status();
+    updateControls();
+  });
+  ep.field.addEventListener('keydown',event => {
+    if (event.key === 'Enter') {event.preventDefault();ep.button.click();}
+    if (event.key === 'Escape') {ep.results.replaceChildren();ep.generation++;ep.button.disabled=false;status();}
+  });
+  ep.pin.onclick = () => {cancelLookups();status();setPick(pick === ep ? null : ep);};
+  ep.button.onclick = async () => {
+    if (locked()) return;
+    cancelLookups();
+    const query = ep.field.value.trim(), generation = ep.generation;
+    const valid = () => generation === ep.generation && !locked();
+    setPick(null);
+    ep.results.replaceChildren();
+    try {
+      if (!query) {ep.field.focus();throw Error('Enter a place or coordinates to search.');}
+      const coords = parseCoordinates(query);
+      if (coords) {choose(ep,coords);status();return;}
+      if (query.length < 3 || query.length > 200) throw Error('Use 3–200 characters for a place search.');
+      ep.button.disabled = true;
+      status('Finding places…','busy');
+      const places = await post('/api/route/geocode',{query});
+      if (!valid()) return;
+      if (!places.length) throw Error('No street match. Include city and region or use a map pin.');
+      status();
+      for (const p of places) {
+        const option = document.createElement('button');
+        option.textContent = [p.accuracy_label,p.label,p.unit_removed?'Unit number not located':''].filter(Boolean).join(' · ');
+        option.onclick = () => {
+          if (!valid()) return;
+          const context = [p.accuracy_label,p.unit_removed?'Unit number not located.':''].filter(Boolean).join('. ');
+          choose(ep,{latitude:p.latitude,longitude:p.longitude},p.label,context);
+          status((context ? context+' ' : '')+'Confirm the pin or drag it to the entrance.');
+        };
+        ep.results.append(option);
+      }
+      ep.results.firstChild.focus();
+    } catch (error) {
+      if (valid()) status(error.code === 'geocoder_busy' ? 'Search is busy. Wait two seconds and retry.' : error.message,'error');
+    } finally {
+      if (generation === ep.generation) ep.button.disabled = false;
+    }
+  };
+}
+byId('cancelPick').onclick = () => setPick(null);
+byId('swapPoints').onclick = () => {
+  const [a,b] = endpoints.map(ep => ({point:ep.point,label:ep.field.value,context:ep.context}));
+  clearReview();
+  setPick(null);
+  for (const [ep,value] of [[start,b],[end,a]]) {
+    if (value.point) setPoint(ep,value.point,value.label,value.context);
+    else {removePoint(ep);ep.field.value=value.label;}
+  }
+  if (start.point || end.point) fit();
+  status();
+  updateControls();
+};
+byId('fitRoute').onclick = () => {
+  try {
+    if (!locked()) for (const ep of endpoints) {
+      if (!ep.point && parseCoordinates(ep.field.value)) resolve(ep);
+    }
+    fit();status();
+  } catch (error) {status(error.message,'error');}
+};
+byId('useLocation').onclick = () => {
+  cancelLookups();
+  const ticket = locationGeneration;
+  const unavailable = () => {
+    if (ticket !== locationGeneration || locked()) return;
+    locating = false;
+    updateControls();
+    status('Location unavailable. Enter coordinates, search, or use a map pin.','error');
+  };
+  if (!navigator.geolocation) {unavailable();return;}
+  setPick(null);
+  locating = true;
+  updateControls();
+  status('Waiting for device location…','busy');
+  navigator.geolocation.getCurrentPosition(({coords}) => {
+    if (ticket !== locationGeneration || locked()) return;
+    if (!Number.isFinite(coords.latitude) || !Number.isFinite(coords.longitude) || Math.abs(coords.latitude)>85 || Math.abs(coords.longitude)>180) {unavailable();return;}
+    choose(start,{latitude:coords.latitude,longitude:coords.longitude});
+    const accuracy = Number.isFinite(coords.accuracy) ? 'Location accuracy ±'+Math.round(coords.accuracy)+' m. ' : '';
+    status(accuracy+'Check pin A before scanning.');
+  },unavailable,{enableHighAccuracy:true,timeout:12000,maximumAge:0});
+};
+for (const [id,ep] of [['inspectStartAccess',start],['inspectEndAccess',end]]) {
+  byId(id).onclick = () => {
+    try {
+      const point = resolve(ep);
+      setPick(null);
+      showMap();
+      map.setView([point.latitude,point.longitude],19,{animate:false});
+      status('Inspect the actual entrance. Drag the pin if necessary. Access is unverified.');
+    } catch (error) {status(error.message,'error');}
+  };
+}
+byId('travelMode').onchange = () => {
+  if (byId('travelMode').value === 'walking' && byId('routeObjective').value === 'fuel') byId('routeObjective').value = 'balanced';
+  clearReview();
+  vehiclePreview();
+  updateControls();
+  status();
+};
+byId('routeVehicle').onchange = () => {clearReview();vehiclePreview();status();};
+byId('routeObjective').onchange = () => {clearReview();status();};
+byId('routeNotes').oninput = () => {clearReview();optionsSummary();};
+const observations = sceneFields({onEdit:() => {clearReview();status();},notify:status});
+
+function previews() {
+  byId('imagePreviews').replaceChildren(...images.map(({image},index) => {
+    const img = new Image();
+    img.src = image;
+    img.alt = 'Endpoint image '+(index+1);
+    return img;
+  }));
+  byId('imageCount').textContent = images.length+' / 2';
+  updateControls();
+}
+byId('clearImages').onclick = () => {images=[];previews();clearReview();status();};
+byId('captureEndpoint').onclick = async () => {
+  if (locked() || images.length >= 2) return;
+  begin('capture','Capturing the visible map…');
+  try {
+    const frame = await basemap.capture(start.point,end.point);
+    images.push({image:frame.image,caption:'Captured endpoint map bounds '+JSON.stringify(frame.bounds)});
+    clearReview();
+    previews();
+    status('Map view added.');
+  } catch (error) {status(error.message,'error');}
+  finally {finish();}
+};
+byId('contextImages').onchange = async event => {
+  if (locked() || !event.target.files.length) return;
+  const files = Array.from(event.target.files);
+  const available = 2-images.length;
+  begin('images','Preparing images…');
+  try {
+    const batch = await Promise.all(files.slice(0,available).map(readContextImage));
+    for (const image of batch) images.push({image,caption:'User-supplied endpoint image'});
+    clearReview();
+    previews();
+    status(files.length>available ? 'Only the first '+available+' selected image(s) fit. Check the previews.' : '');
+  } catch (error) {status(error.message,'error');}
+  finally {event.target.value='';finish();}
+};
+
+function display(result, kind, keepComparison = false) {
+  setPick(null);
+  alternatives.clearLayers();
+  if (!keepComparison) comparison.clear();
+  gps.setRoute(kind === 'route' ? result : null);
+  review.draw(result,kind);
+  byId('showGuidance').hidden = !gps.available;
+  byId('closeAnalysis').lastChild.textContent = kind === 'scene' ? 'Edit scene' : 'Edit journey';
+  if (task === 'compare') return;
+  if (result.status === 'needs_context') {
+    const reference = result.alignment_failure && /^[a-f0-9-]{36}$/.test(result.operation_id ?? '') ?
+      ' Reference '+result.operation_id+' ('+result.alignment_failure.code+').' : '';
+    status('No mapped route returned. One scan was used because provider work ran.'+reference,'error');
+  } else if (kind === 'route' && !gps.available) {
+    status('GPS is unavailable for this proposal. Dashed geometry is unverified.','error');
+  } else status();
+}
+byId('prepareAtlas').onclick = async () => {
+  if (locked()) return;
+  try {validateJourney();} catch (error) {status(error.message,'error');return;}
+  begin('atlas','Preparing street and satellite views. No scan used.');
+  try {
+    const result = await post('/api/route/atlas',{start:start.point,destination:end.point,mode:byId('travelMode').value});
+    display(result,'atlas');
+  } catch (error) {status(error.message,'error');}
+  finally {finish();}
+};
+function routeInputs() {
+  validateJourney();
+  const notes = notesForRequest({start:start.context,destination:end.context},byId('routeNotes').value,images.map(img=>img.caption));
+  const vehicle = selectedVehicle();
+  return {start:start.point,destination:end.point,mode:byId('travelMode').value,notes,context_images:images.map(img => img.image),
+    ...(vehicle ? {vehicle_id:vehicle.id} : {})};
+}
+function sceneInputs() {
+  const point = resolve(start);
+  const fields = observations.read();
+  if (!end.field.value.trim() || end.field.value.trim().length > 256) end.field.focus();
+  else if (!Object.values(fields).some(hasObservation)) byId('sceneForm').querySelector('[data-observation]').focus();
+  return scenePayload(point,end.field.value,{
+    model:byId('sceneModel').value,vehicle:byId('sceneVehicle').value,
+    ...fields
+  });
+}
+async function refreshAfterWork() {
+  const [credit, reports] = await Promise.allSettled([account(),loadHistory()]);
+  if (credit.status === 'rejected') byId('creditBalance').textContent = 'Account';
+  if (reports.status === 'rejected') byId('savedReports').textContent = 'Could not load history. Select Refresh to retry.';
+}
+byId('analyzeRoute').onclick = async () => {
+  if (task || !ready || byId('analyzeRoute').disabled) return;
+  const checking = !!pending;
+  let sent = false;
+  try {
+    const body = pending?.body ?? (isScene() ? sceneInputs() : routeInputs());
+    if (isScene()) map.setView([start.point.latitude,start.point.longitude],16,{animate:false});
+    begin('scan',pending ? 'Checking the original request…' : isScene() ? 'Scanning your observations…' : 'Capturing the street overview…');
+    if (!pending && !isScene()) {
+      fit();
+      body.map = await basemap.capture(start.point,end.point,true);
+      body.objective = byId('routeObjective').value;
+    }
+    pending ??= {key:crypto.randomUUID(),body,path:isScene()?'/api/session/scans':'/api/route/analyze'};
+    status(isScene() ? 'Assessing your observations…' : 'Analyzing streets, entrances and weather. This can take up to three minutes.','busy');
+    sent = true;
+    const result = await post(pending.path,pending.body,pending.key);
+    if (!result || (isScene() ? !result.report_id : !['needs_context','proposal'].includes(result.status))) {
+      throw Error('Incomplete scan response.');
+    }
+    pending = null;
+    display(result,mode);
+  } catch (error) {
+    const ended = ['route_analysis_failed','scan_failed','route_analysis_unavailable','scan_unavailable'].includes(error.code);
+    const rejected = !checking && error.status && error.status < 500 && error.code !== 'idempotency_conflict';
+    if (ended || rejected || (!checking && ['route_model_not_configured','model_unavailable','report_storage_unavailable'].includes(error.code))) pending = null;
+    const message = pending ? 'The result is unconfirmed. Check pending scan retries the same request. If it never reached the server, the normal scan cost applies.' : error.message;
+    status(message,'error');
+  } finally {
+    if (sent) await refreshAfterWork();
+    finish();
+  }
+};
+
+byId('endPending').onclick = () => {
+  pending = null;
+  showTab('reports');
+  status('The original request may still finish. Refresh History before starting a new scan.');
+};
+const dialog = byId('compareDialog');
+byId('compareRoutes').onclick = () => {
+  try {
+    routeInputs();
+    dialog.returnValue = '';
+    dialog.showModal();
+  } catch (error) {status(error.message,'error');}
+};
+byId('stopComparison').onclick = () => {
+  stopRequested = true;
+  byId('stopComparison').disabled = true;
+  status('Stopping after current requests finish…','busy');
+};
+dialog.addEventListener('close',async () => {
+  if (dialog.returnValue !== 'compare' || locked() || byId('compareRoutes').disabled) return;
+  let completed = 0, success = 0;
+  const failures = [];
+  try {
+    const body = routeInputs();
+    stopRequested = false;
+    begin('compare','Capturing one overview for four requests…');
+    fit();
+    body.map = await basemap.capture(start.point,end.point,true);
+    clearReview();
+    comparison.begin();
+    showReview(false);
+    const queue = ['fastest','simplest','caution','fuel'];
+    const progress = () => {
+      status((stopRequested ? 'Stopping · ' : '')+completed+' of 4 attempts finished. '+success+' saved.','busy');
+    };
+    progress();
+    async function run() {
+      while (queue.length && !stopRequested) {
+        const objective = queue.shift();
+        try {
+          const result = await post('/api/route/analyze',{...body,objective},crypto.randomUUID());
+          if (result.status === 'proposal' && result.geometry_alignment?.status === 'matched' && result.route_metrics) {
+            success++;
+            comparison.add(result);
+          } else {
+            const reference = result.alignment_failure && /^[a-f0-9-]{36}$/.test(result.operation_id ?? '') ?
+              ' Reference '+result.operation_id+' ('+result.alignment_failure.code+').' : '';
+            failures.push(objectiveLabels[objective]+' — '+(result.summary || 'No mapped proposal.')+reference);
+          }
+        } catch (error) {
+          failures.push(objectiveLabels[objective]+' — '+error.message);
+        } finally {
+          completed++;
+          progress();
+          comparison.progress(completed+'/4 finished. '+failures.join(' '));
+        }
+      }
+    }
+    await Promise.all([run(),run()]);
+    comparison.progress((stopRequested ? 'Stopped. ' : 'Complete. ')+success+' saved. '+failures.join(' '));
+    status(success ? '' : 'No mapped routes returned. Check the details below and edit your journey.','error');
+  } catch (error) {status(error.message,'error');}
+  finally {
+    if (completed) await refreshAfterWork();
+    finish();
+  }
+});
+
+function drawHistory() {
+  const host = byId('savedReports');
+  const filter = byId('reportFilter').value;
+  const rows = history.filter(item => !filter || item.operation_kind === filter);
+  host.replaceChildren();
+  byId('moreReports').hidden = rows.length <= historyLimit;
+  if (!rows.length) host.textContent = history.length ? 'No matching reports.' : 'Your saved routes and scene scans will appear here.';
+  for (const row of rows.slice(0,historyLimit)) {
+    const button = document.createElement('button');
+    const title = document.createElement('strong');
+    title.textContent = ({route:'Route',scan:'Scene scan'})[row.operation_kind] ?? 'Report';
+    const date = new Date(row.created_at*1000);
+    const time = document.createElement('time');
+    time.dateTime = date.toISOString();
+    time.textContent = date.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
+    const id = document.createElement('small');
+    id.textContent = '#'+row.report_id;
+    button.append(title,time,id);
+    button.onclick = () => openHistory(row.report_id);
+    host.append(button);
+  }
+}
+async function loadHistory() {
+  const ticket = ++historyGeneration;
+  const rows = await read('/api/reports');
+  if (ticket !== historyGeneration) return;
+  history = rows;
+  drawHistory();
+}
+async function openHistory(id) {
+  if (locked()) return;
+  begin('report','Opening report…');
+  try {
+    const result = await read('/api/reports/'+id);
+    const kind = result.provenance?.source === 'llm_visual_proposal' ? 'route' : 'scene';
+    clearReview();
+    // Restore only data saved with this report. Never attach previous uploads to a new trip.
+    for (const ep of endpoints) {removePoint(ep);ep.field.value='';}
+    images = [];
+    previews();
+    byId('routeNotes').value = '';
+    byId('routeVehicle').value = '';
+    byId('travelMode').value = result.mode === 'walking' ? 'walking' : 'driving';
+    byId('routeObjective').value = result.objective ?? 'balanced';
+    mode = kind;
+    const obs = result.observations;
+    observations.write({});
+    byId('sceneVehicle').value = 'Car';
+    if (kind === 'route') {
+      if (vehicles.some(vehicle => vehicle.id === result.vehicle?.id)) byId('routeVehicle').value = result.vehicle.id;
+      for (const ep of endpoints) if (result[ep.key]) setPoint(ep,result[ep.key]);
+    } else if (obs) {
+      if (Number.isFinite(obs.latitude) && Number.isFinite(obs.longitude) && Math.abs(obs.latitude)<=85 && Math.abs(obs.longitude)<=180) setPoint(start,{latitude:obs.latitude,longitude:obs.longitude});
+      end.field.value = obs.destination ?? '';
+      observations.write(Object.fromEntries(observationFields.map(k => [k,hasObservation(obs[k]) ? obs[k] : ''])));
+      if ([...byId('sceneModel').options].some(option => option.value === obs.model)) byId('sceneModel').value = obs.model;
+      const vehicleType = byId('sceneVehicle');
+      vehicleType.value = [...vehicleType.options].find(o=>o.value.toLowerCase()===obs.vehicle_type?.toLowerCase())?.value ?? 'Other';
+      if (start.point) fit();
+    }
+    vehiclePreview();
+    finish();
+    showTab(kind);
+    display(result,kind);
+    if (kind === 'route' && result.vehicle && !byId('routeVehicle').value) {
+      status('The saved vehicle isn’t available in your garage. Choose a vehicle before planning again.');
+    }
+  } catch (error) {status(error.message,'error');}
+  finally {finish();}
+}
+byId('reportFilter').onchange = () => {historyLimit=20;drawHistory();};
+byId('moreReports').onclick = () => {historyLimit+=20;drawHistory();};
+byId('refreshReports').onclick = async () => {
+  begin('refresh','Refreshing reports…');
+  try {await loadHistory();status();}
+  catch (error) {status(error.message,'error');}
+  finally {finish();}
+};
+
+let fullscreenOpener = null;
+function fullscreenChanged() {
+  if (!map) return;
+  const full = isPlannerFullscreen();
+  basemap.layers(false);
+  if (full) {showMap();cancelLookups();setPick(null);status();}
+  byId('exitMap').hidden = !full || gps.available;
+  byId('fullscreen').hidden = full;
+  main.classList.toggle('guiding',full && gps.available);
+  if (!full) main.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
+  document.querySelector('.account-navigation').inert = full;
+  updateControls();
+  requestAnimationFrame(() => {
+    map.invalidateSize({animate:false});
+    if (full !== isPlannerFullscreen()) return;
+    if (full && gps.available) {
+      gps.showPreview();
+      byId('gpsStart').focus({preventScroll:true});
+    } else if (full) {
+      byId('exitMap').focus({preventScroll:true});
+    } else {
+      fullscreenOpener?.focus({preventScroll:true});
+      fullscreenOpener = null;
+    }
+  });
+}
+async function fullscreen(event) {
+  if (!map) return;
+  if (document.fullscreenElement) {
+    await document.exitFullscreen();
+    return;
+  }
+  if (main.classList.contains('app-fullscreen')) main.classList.remove('app-fullscreen');
+  else {
+    fullscreenOpener = event.currentTarget;
+    try {await main.requestFullscreen();return;}
+    catch {main.classList.add('app-fullscreen');}
+  }
+  window.dispatchEvent(new Event('plannerfullscreenchange'));
+}
+for (const id of ['fullscreen','exitMap','showGuidance']) byId(id).onclick = fullscreen;
+document.addEventListener('fullscreenchange',fullscreenChanged);
+window.addEventListener('plannerfullscreenchange',fullscreenChanged);
+window.addEventListener('keydown',event => {
+  if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return;
+  if (pick) setPick(null);
+  else if (main.classList.contains('app-fullscreen')) byId('exitMap').click();
+});
+
+async function loadPlanner() {
+  byId('retryPlanner').hidden = true;
+  status('Loading planner…','busy');
+  updateControls();
+  try {
+    const user = await account();
+    if (!user) return;
+    basemap = plannerMap();
+    map = basemap.map;
+    const alternatePane = map.createPane('routeAlternatives');
+    alternatePane.style.zIndex = '375';
+    alternatePane.style.pointerEvents = 'none';
+    alternatives = L.featureGroup().addTo(map);
+    review = plannerReview({map,layer:basemap.layer,placePicked,showReview,showMap});
+    comparison = routeComparison(byId('routeComparison'),(result,options) => {
+      if (review.current !== result) display(result,'route',true);
+      alternatives.clearLayers();
+      for (const other of options) {
+        if (other.report_id === result.report_id) continue;
+        for (const s of other.segments) {
+          L.polyline(s.geometry.coordinates.map(([lon,lat]) => [lat,lon]),{pane:'routeAlternatives',interactive:false,color:'#597999',weight:5,opacity:.65,dashArray:'7 9'}).addTo(alternatives);
+        }
+      }
+      review.raise();
+    });
+    gps = gpsGuidance(map,review);
+    if (location.hash === '#locationMap') {
+      byId('radarToggle').checked = true;
+      basemap.layers(true);
+    }
+    attachRadar(map);
+    loadHistory().catch(() => {byId('savedReports').textContent='Reports unavailable. Select Refresh to retry.';});
+    const [garage,models] = await Promise.all([
+      read('/api/garage/vehicles').catch(() => ({vehicles:[],unavailable:true})),
+      read('/api/config').catch(() => ({models:[]}))
+    ]);
+    vehicles = garage.vehicles.filter(v => ['car','motorcycle','truck'].includes(v.kind));
+    for (const vehicle of vehicles) byId('routeVehicle').append(new Option(vehicle.name+' · '+vehicle.kind,vehicle.id));
+    if (vehicles.some(vehicle => vehicle.id === garage.active_vehicle_id)) byId('routeVehicle').value = garage.active_vehicle_id;
+    const select = byId('sceneModel');
+    select.replaceChildren(...models.models.map(model => new Option(models.model_names?.[model] ?? model,model)));
+    if (!select.options.length) select.append(new Option('Unavailable',''));
+    const active = selectedVehicle();
+    if (active) byId('sceneVehicle').value = active.kind[0].toUpperCase()+active.kind.slice(1);
+    vehiclePreview();
+    ready = true;
+    showTab(selectedTab(),false);
+    quickStart().catch(() => {});
+    if (garage.unavailable) status('Garage unavailable. Reload before using a saved vehicle.','error');
+  } catch (error) {
+    byId('retryPlanner').hidden = false;
+    status('Could not load the planner. Check your connection and retry.','error');
+  }
+}
+byId('retryPlanner').onclick = () => map ? location.reload() : loadPlanner();
+loadPlanner();

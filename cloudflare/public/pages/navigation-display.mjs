@@ -37,11 +37,13 @@ export function navigationDisplay(panel){
   note.textContent='Keep the planner visible. Screen lock pauses GPS.';
   syncWake();
  };
- compact.onclick=()=>{
-  const small=panel.classList.toggle('nav-compact');
-  compact.textContent=small?'Expand':'Compact';
+ function compactView(small){
+  panel.classList.toggle('nav-compact',small);
   compact.setAttribute('aria-pressed',String(small));
- };
+  panel.scrollTop=0;
+ }
+ compact.onclick=()=>compactView(!panel.classList.contains('nav-compact'));
+ if(window.matchMedia?.('(max-width:800px), (max-height:530px)').matches)compactView(true);
  function refresh(){
   if(!popup||popup.closed)return;
   for(const id of ['gpsSignal','gpsTurnDistance','gpsInstruction','gpsRoadName','gpsRemaining','gpsRisk']){

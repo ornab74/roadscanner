@@ -1,0 +1,11 @@
+<nav class="sidebar account-navigation" aria-label="Account navigation">
+  <a class="navbar-brand" href="/home" aria-label="QRoadScan home"><img alt="" src="/images/roadmark.svg" width="32" height="32">QRoadScan</a>
+  <button class="navbar-toggler" type="button" aria-controls="accountLinks" aria-expanded="false" aria-label="Account menu"><svg class="icon" aria-hidden="true"><use href="/images/tools.svg#menu"></use></svg></button>
+  <div class="navbar-collapse" id="accountLinks">
+    <a data-nav="dashboard" href="/dashboard"><svg class="icon" aria-hidden="true"><use href="/images/tools.svg#route"></use></svg>Dashboard</a>
+    <a href="/settings/user#garage"><svg class="icon" aria-hidden="true"><use href="/images/tools.svg#drive"></use></svg>Garage</a>
+    <a data-nav="aircraft" href="/aircraft"><svg class="icon" aria-hidden="true"><use href="/images/tools.svg#aircraft"></use></svg>Aircraft</a>
+    <a data-nav="settings" href="/settings/user"><svg class="icon" aria-hidden="true"><use href="/images/tools.svg#settings"></use></svg>Settings</a>
+    <form method="post" action="/auth/logout" class="qrs-logout-form" data-action="logout"><button type="submit" class="qrs-logout-button"><svg class="icon" aria-hidden="true"><use href="/images/tools.svg#exit"></use></svg>Log out</button></form>
+  </div>
+</nav>

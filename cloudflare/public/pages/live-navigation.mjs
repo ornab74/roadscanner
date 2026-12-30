@@ -20,6 +20,7 @@ export function liveNavigation({ready,reportId,beforeStart,weather,micUnavailabl
   call.output.srcObject=null;
   commands.disabled=false;
   button.textContent='Start live conversation';
+  button.setAttribute?.('aria-pressed','false');
   if(indicator)indicator.textContent='AI-generated';
   status.textContent=message+' '+description;
  }
@@ -70,6 +71,7 @@ export function liveNavigation({ready,reportId,beforeStart,weather,micUnavailabl
   current=call;
   commands.disabled=true;
   button.textContent='End live conversation';
+  button.setAttribute?.('aria-pressed','true');
   status.textContent='Connecting to Gleam…';
   const fail=()=>{if(current===call)end('Live conversation unavailable. Regular guidance continues.');};
   call.timer=setTimeout(fail,30000);

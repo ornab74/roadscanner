@@ -153,5 +153,5 @@ export function navigationVoice({isActive,isFullscreen,onSettingsChange,weather}
   if(!Recognizer&&!liveAvailable)microphone=false;
   showMode();
   if(!config.enabled){el('gpsVoiceMode').value='device';el('gpsVoiceMode').querySelector('option[value=gpt]').disabled=true;status('GPT voice is unavailable · device voice selected');}}).catch(()=>{status('GPT availability unknown · device fallback is available');});
- return {speak,stop(){live.end();stop();},reset,readStatus,update:live.update,setRoute(value){live.end();stop();route=value;el('gpsVoiceSummary').disabled=!Number.isSafeInteger(route?.report_id);}};
+ return {speak,stopListening,stop(){live.end();stop();},reset,readStatus,update:live.update,setRoute(value){live.end();stop();route=value;el('gpsVoiceSummary').disabled=!Number.isSafeInteger(route?.report_id);}};
 }

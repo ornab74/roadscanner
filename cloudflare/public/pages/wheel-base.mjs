@@ -1,5 +1,3 @@
-
-  const homeUi = {"accent_tone": "Accent tone", "auto_off": "Auto: Off", "auto_on": "Auto: On", "blog_body": "Short reads about road intelligence, safer routes, and what is new on QRoadScan.com.", "blog_kicker": "Latest from the QRoadScan Blog", "blog_title": "Traffic safety, hazard research, and product updates", "card1_body": "The colorwheel compresses route complexity into a calm visual signal drivers can understand quickly.", "card1_title": "Readable risk intelligence", "card2_body": "Each scan is built to surface practical conditions, possible hazards, and driver-ready next steps.", "card2_title": "Road-aware guidance", "card3_body": "Sign in to save scans, compare reports, and keep your preferred AI language across the experience.", "card3_title": "Built for the dashboard", "confidence_short": "Conf", "create_account": "Create Account", "create_account_title": "Create your account", "debug_off": "Debug: Off", "debug_on": "Debug: On", "explore_colorwheel": "Explore the live colorwheel", "fresh_posts": "Fresh posts are publishing soon. Tap in for road safety tips and QRoadScan updates.", "hero_body": "Our advance algorithms designed for real world road safety are designed to help drivers in many conditons. Sign up, scan routes, and join the intelligent driver revolution.", "hero_title": "Using intelligence to drive safer", "js_changing": "CHANGING", "js_clear": "CLEAR", "js_clear_note": "Clear conditions detected", "js_context": "Model is composing context...", "js_elevated": "ELEVATED", "js_stay_adaptive": "Stay adaptive and scan", "kicker": "Road intelligence and safety awareness.", "live_risk_preview": "Grok guess mode", "nav_blog": "Blog", "nav_dashboard": "Dashboard", "nav_home": "Home", "nav_login": "Login", "nav_logout": "Logout", "nav_register": "Register", "open_dashboard": "Open Dashboard", "perceptual_color_ramp": "Perceptual color ramp", "phrases": ["Road risk signals translated into fast, readable guidance.", "Route scans built for real-world road safety decisions.", "AI-assisted alerts that explain what changed and why it matters.", "Colorwheel feedback that keeps urgency visible without adding noise.", "Dashboard intelligence for drivers who want safer, clearer trips."], "phrases_kicker": "Intelligence drivers can act on", "read_blog": "Read the Blog", "read_body": "The colorwheel uses Grok guess mode with the original prompt, color mapping, confidence display and breathing animation. Each refresh creates a new simulated reading; no login or location permission is needed.", "read_title": "How QRoadScan turns road signals into driving intelligence", "refresh": "Refresh", "tip": "Tip: if your OS has Reduce Motion enabled, animations automatically soften.", "unlock_dashboard": "Unlock the dashboard experience for deeper driving intelligence and personalized tools.", "view_all_posts": "View all posts", "visit_blog": "Visit the blog", "waiting": "Sign in and run a scan to see your assessment.", "watch_wheel": "Explore the colorwheel design, then open your dashboard for an assessment from supplied observations.", "why_reading": "Why this reading"};
   const $ = (s, el=document)=>el.querySelector(s);
   const clamp01 = x => Math.max(0, Math.min(1, x));
   const prefersReduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -22,7 +20,7 @@
   })();
 
   (function parallax(){
-    const panel = $('#wheelPanel'); if(!panel) return;
+    const panel = $('#wheelPanel'); if(!panel || prefersReduced) return;
     let rx=0, ry=0, vx=0, vy=0;
     const damp = prefersReduced? .18 : .08;
     const update=()=>{
@@ -73,22 +71,25 @@
     }
   }
   const breath = new BreathEngine();
-  (function loopBreath(){ breath.tick(); requestAnimationFrame(loopBreath); })();
+  if(!prefersReduced) (function loopBreath(){ breath.tick(); requestAnimationFrame(loopBreath); })();
 
   class RiskWheel {
     constructor(canvas){
       this.c = canvas; this.ctx = canvas.getContext('2d');
       this.pixelRatio = Math.max(1, Math.min(2, devicePixelRatio||1));
-      this.value = 0.0; this.target=0.0; this.vel=0.0;
-      this.spring = prefersReduced ? 1.0 : 0.12;
+      this.value = 0; this.target = 0;
       this._resize = this._resize.bind(this);
       new ResizeObserver(this._resize).observe(this.c);
       const panel = document.getElementById('wheelPanel');
       if (panel) new ResizeObserver(this._resize).observe(panel);
       this._resize();
-      this._tick = this._tick.bind(this); requestAnimationFrame(this._tick);
+      this._tick = this._tick.bind(this);
+      if(!prefersReduced) requestAnimationFrame(this._tick);
     }
-    setTarget(x){ this.target = clamp01(x); }
+    setTarget(x){
+      this.target = clamp01(x);
+      if(prefersReduced){ this.value = this.target; this._draw(); }
+    }
     _resize(){
       const panel = document.getElementById('wheelPanel');
       const rect = (panel||this.c).getBoundingClientRect();
@@ -101,8 +102,8 @@
     }
     _tick(){
       const d = this.target - this.value;
-      this.vel = this.vel * 0.82 + d * this.spring;
-      this.value += this.vel;
+      // Ease toward the displayed reading without overshooting it.
+      this.value = Math.abs(d) < .001 ? this.target : this.value + d * .24;
       this._draw();
       requestAnimationFrame(this._tick);
     }
@@ -110,23 +111,25 @@
       const ctx=this.ctx, W=this.c.width, H=this.c.height;
       if (!W || !H) return;
       ctx.clearRect(0,0,W,H);
-      const cx=W/2, cy=H/2, R=Math.min(W,H)*0.46, inner=R*0.62;
+      const cx=W/2, cy=H/2, R=Math.min(W,H)*0.455, inner=R*0.74;
       ctx.save(); ctx.translate(cx,cy); ctx.rotate(-Math.PI/2);
       ctx.lineWidth = (R-inner);
       ctx.strokeStyle='#ffffff16';
       ctx.beginPath(); ctx.arc(0,0,(R+inner)/2, 0, Math.PI*2); ctx.stroke();
-      const p=clamp01(this.value), maxAng=p*Math.PI*2, segs=220;
+      const p=clamp01(this.value), fullTurn=Math.PI*2, segs=220;
+      const accent=getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#49c2ff';
       for(let i=0;i<segs;i++){
         const t0=i/segs; if(t0>=p) break;
-        const a0=t0*maxAng, a1=((i+1)/segs)*maxAng;
+        // Both the stop condition and the arc endpoints use fractions of a full turn.
+        const a0=t0*fullTurn, a1=Math.min(p,(i+1)/segs)*fullTurn;
         ctx.beginPath();
-        ctx.strokeStyle = this._colorAt(t0);
+        ctx.strokeStyle = this._colorAt(t0,accent);
         ctx.arc(0,0,(R+inner)/2, a0, a1);
         ctx.stroke();
       }
       const sp = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sweep-speed')) || (prefersReduced? .04 : .12);
       const t = performance.now()/1000;
-      const sweepAng = (t * sp) % (Math.PI*2);
+      const sweepAng = prefersReduced ? p*fullTurn : (t * sp) % fullTurn;
       ctx.save(); ctx.rotate(sweepAng);
       const dotR = Math.max(4*this.pixelRatio, (R-inner)*0.22);
       const grad = ctx.createRadialGradient((R+inner)/2,0, 2, (R+inner)/2,0, dotR);
@@ -144,8 +147,7 @@
       const m=(x,y)=>Math.round(x+(y-x)*k);
       return `#${m(r,r2).toString(16).padStart(2,'0')}${m(g,g2).toString(16).padStart(2,'0')}${m(bl,bl2).toString(16).padStart(2,'0')}`;
     }
-    _colorAt(t){
-      const acc = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#49c2ff';
+    _colorAt(t,acc){
       const green="#43d17a", amber="#f6c454", red="#ff6a6a";
       const base = t<.4 ? this._mix(green, amber, t/.4) : this._mix(amber, red, (t-.4)/.6);
       return this._mix(base, acc, 0.18);

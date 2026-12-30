@@ -11276,7 +11276,7 @@ def home():
   })();
 
   (function parallax(){
-    const panel = $('#wheelPanel'); if(!panel) return;
+    const panel = $('#wheelPanel'); if(!panel || prefersReduced) return;
     let rx=0, ry=0, vx=0, vy=0;
     const damp = prefersReduced? .18 : .08;
     const update=()=>{
@@ -11327,22 +11327,25 @@ def home():
     }
   }
   const breath = new BreathEngine();
-  (function loopBreath(){ breath.tick(); requestAnimationFrame(loopBreath); })();
+  if(!prefersReduced) (function loopBreath(){ breath.tick(); requestAnimationFrame(loopBreath); })();
 
   class RiskWheel {
     constructor(canvas){
       this.c = canvas; this.ctx = canvas.getContext('2d');
       this.pixelRatio = Math.max(1, Math.min(2, devicePixelRatio||1));
-      this.value = 0.0; this.target=0.0; this.vel=0.0;
-      this.spring = prefersReduced ? 1.0 : 0.12;
+      this.value = 0; this.target = 0;
       this._resize = this._resize.bind(this);
       new ResizeObserver(this._resize).observe(this.c);
       const panel = document.getElementById('wheelPanel');
       if (panel) new ResizeObserver(this._resize).observe(panel);
       this._resize();
-      this._tick = this._tick.bind(this); requestAnimationFrame(this._tick);
+      this._tick = this._tick.bind(this);
+      if(!prefersReduced) requestAnimationFrame(this._tick);
     }
-    setTarget(x){ this.target = clamp01(x); }
+    setTarget(x){
+      this.target = clamp01(x);
+      if(prefersReduced){ this.value = this.target; this._draw(); }
+    }
     _resize(){
       const panel = document.getElementById('wheelPanel');
       const rect = (panel||this.c).getBoundingClientRect();
@@ -11355,8 +11358,8 @@ def home():
     }
     _tick(){
       const d = this.target - this.value;
-      this.vel = this.vel * 0.82 + d * this.spring;
-      this.value += this.vel;
+      // Ease toward the displayed reading without overshooting it.
+      this.value = Math.abs(d) < .001 ? this.target : this.value + d * .24;
       this._draw();
       requestAnimationFrame(this._tick);
     }
@@ -11364,23 +11367,25 @@ def home():
       const ctx=this.ctx, W=this.c.width, H=this.c.height;
       if (!W || !H) return;
       ctx.clearRect(0,0,W,H);
-      const cx=W/2, cy=H/2, R=Math.min(W,H)*0.46, inner=R*0.62;
+      const cx=W/2, cy=H/2, R=Math.min(W,H)*0.455, inner=R*0.74;
       ctx.save(); ctx.translate(cx,cy); ctx.rotate(-Math.PI/2);
       ctx.lineWidth = (R-inner);
       ctx.strokeStyle='#ffffff16';
       ctx.beginPath(); ctx.arc(0,0,(R+inner)/2, 0, Math.PI*2); ctx.stroke();
-      const p=clamp01(this.value), maxAng=p*Math.PI*2, segs=220;
+      const p=clamp01(this.value), fullTurn=Math.PI*2, segs=220;
+      const accent=getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#49c2ff';
       for(let i=0;i<segs;i++){
         const t0=i/segs; if(t0>=p) break;
-        const a0=t0*maxAng, a1=((i+1)/segs)*maxAng;
+        // Both the stop condition and the arc endpoints use fractions of a full turn.
+        const a0=t0*fullTurn, a1=Math.min(p,(i+1)/segs)*fullTurn;
         ctx.beginPath();
-        ctx.strokeStyle = this._colorAt(t0);
+        ctx.strokeStyle = this._colorAt(t0,accent);
         ctx.arc(0,0,(R+inner)/2, a0, a1);
         ctx.stroke();
       }
       const sp = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sweep-speed')) || (prefersReduced? .04 : .12);
       const t = performance.now()/1000;
-      const sweepAng = (t * sp) % (Math.PI*2);
+      const sweepAng = prefersReduced ? p*fullTurn : (t * sp) % fullTurn;
       ctx.save(); ctx.rotate(sweepAng);
       const dotR = Math.max(4*this.pixelRatio, (R-inner)*0.22);
       const grad = ctx.createRadialGradient((R+inner)/2,0, 2, (R+inner)/2,0, dotR);
@@ -11398,8 +11403,7 @@ def home():
       const m=(x,y)=>Math.round(x+(y-x)*k);
       return `#${m(r,r2).toString(16).padStart(2,'0')}${m(g,g2).toString(16).padStart(2,'0')}${m(bl,bl2).toString(16).padStart(2,'0')}`;
     }
-    _colorAt(t){
-      const acc = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#49c2ff';
+    _colorAt(t,acc){
       const green="#43d17a", amber="#f6c454", red="#ff6a6a";
       const base = t<.4 ? this._mix(green, amber, t/.4) : this._mix(amber, red, (t-.4)/.6);
       return this._mix(base, acc, 0.18);

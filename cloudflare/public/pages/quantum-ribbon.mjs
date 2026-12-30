@@ -8,5 +8,5 @@ export function quantumRibbon(){const el=id=>document.getElementById(id);let rou
   el('quantumStatus').textContent=on?'SIMULATED · visual layer only':'BASELINE · state layer disabled';last=Date.now();
  }
  el('quantumToggle').onchange=()=>update();window.addEventListener('qrs:gps-quality',event=>{const next=Number.isFinite(event.detail?.accuracy)?event.detail.accuracy:null;if(next===null||Date.now()-last>5000||Math.abs((next??40)-(accuracy??40))>15){accuracy=next;update();}});
- return {bind(result,fringes){route=result;layers=fringes;update().catch(()=>{el('quantumStatus').textContent='State visualization unavailable';for(const x of layers)x.layer.setStyle({opacity:0});});}};
+ return {clear(){generation++;route=null;layers=[];accuracy=null;},bind(result,fringes){route=result;layers=fringes;update().catch(()=>{el('quantumStatus').textContent='State visualization unavailable';for(const x of layers)x.layer.setStyle({opacity:0});});}};
 }

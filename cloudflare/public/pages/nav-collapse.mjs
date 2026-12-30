@@ -1,9 +1,21 @@
-// The public pages need mobile menu toggling, not a general HTML plugin runtime.
 for (const button of document.querySelectorAll('button.navbar-toggler[aria-controls]')) {
   const target = document.getElementById(button.getAttribute('aria-controls'));
-  if (!target || !target.classList.contains('navbar-collapse')) continue;
-  button.addEventListener('click', () => {
-    const expanded = target.classList.toggle('show');
-    button.setAttribute('aria-expanded', String(expanded));
+  if (!target?.classList.contains('navbar-collapse')) continue;
+  const setOpen = open => {
+    target.classList.toggle('show', open);
+    button.setAttribute('aria-expanded', String(open));
+  };
+  button.addEventListener('click', () => setOpen(!target.classList.contains('show')));
+  target.addEventListener('click', event => {
+    if (event.target.closest('a')) setOpen(false);
+  });
+  document.addEventListener('click', event => {
+    if (!target.contains(event.target) && !button.contains(event.target)) setOpen(false);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && target.classList.contains('show')) {
+      setOpen(false);
+      button.focus();
+    }
   });
 }

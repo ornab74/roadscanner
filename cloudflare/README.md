@@ -9,15 +9,22 @@ before settlement. Direct OpenAI GPT-5.5 inference is also available with the Wo
 guess-mode prompt, percentage/color/confidence fields, and uncached refreshes.
 It loads without login or location permission and is explicitly a simulation.
 The original model alias currently resolves to grok-4.3 at xAI.
-The dashboard is now a single-page GPT-6 Luna visual route planner. It supports
-start/destination selection, satellite screenshots, endpoint/site-plan images,
-weather inputs, an automatic endpoint/corridor image atlas, chromographic
-section ribbons, saved reports and full-screen GPS preview. Tracking stops
-on exit/background; route directions remain unverified proposals. It uses no routing engine; its directions are proposals requiring review.
-The existing OpenAI/TinyLlama scene-scan APIs remain available.
-Cloudflare inference credits are not used.
-The browser workspace includes a location map, supplied
-weather/traffic/obstacle observations, timestamped radar imagery, and report history.
+The dashboard combines three views in one map workspace.
+
+- **Route** plans a driving or walking journey. Drivers can compare up to
+  four preferences. The planner includes garage vehicles, entrance photos,
+  an automatic map atlas, corridor weather and section caution scores.
+- **Scene scan** (`/dashboard#scene`) assesses supplied observations with an
+  available model. A destination name and one observed condition are enough
+  once the observation point is set.
+- **History** (`/dashboard#reports`) filters up to 100 recent reports.
+  Opening one replaces the current inputs and clears attached images.
+
+The Layers menu offers streets, night view, satellite imagery and RainViewer
+radar. A matched proposal supports a full-screen, location-free preview.
+GPS tracking requires a separate user action and pauses on backgrounding.
+Always verify turns, restrictions and access independently. Cloudflare
+inference credits are not used.
 
 Payments are disabled for the initial launch. New accounts start with zero
 credits. The initial model supports English and has not been validated for
@@ -26,10 +33,35 @@ available; its legacy features and stored accounts have not all been migrated.
 
 See [DEPLOYMENT.md](DEPLOYMENT.md) for components, credentials, supported features,
 remaining migration work, model provenance, storage retention, and validation.
-The UI uses the original `main.py` templates and shared styles. Regenerate it
-with `python build_frontend.py` after installing `requirements-ui.txt`.
-Run `npm ci`, `bash fetch-model.sh`, and `npm test` from this directory to prepare
-the development tools, verified model, and Worker tests.
+## Rebuilding and checking the interface
+
+The Worker uses templates in `frontend/`, some shared elements from `main.py`,
+and browser modules in `public/pages/`. Edit `frontend/planner.html`,
+`public/pages/planner.css` and the planner modules for the dashboard. Rebuild
+after changing any served scripts or styles so generated HTML and the
+integrity manifest match the assets. From the `cloudflare` directory run
+
+```sh
+npm ci
+python -m pip install -r frontend-requirements.txt
+python build_frontend.py
+npm test
+```
+
+Only local container inference needs the verified model from
+`bash fetch-model.sh`. To exercise the UI from the repository root with
+Playwright and Chromium, run
+
+```sh
+python -m pip install playwright
+python -m playwright install chromium
+python tests/browser/planner.py
+python tests/browser/pages.py
+```
+
+The browser checks intercept network requests and use synthetic scene,
+map, route and location fixtures. They do not call providers or require an
+account. Set `QRS_SCREENSHOTS` to a directory to save the checked layouts.
 
 The Python security-boundary and credit-invariant tests remain available with
 `python -m unittest discover -s tests -v` from the repository root. Local SQLite

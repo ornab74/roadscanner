@@ -1,12 +1,335 @@
 <!DOCTYPE html>
 
-<html data-page="dashboard" lang="en"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/><title>Route Intelligence — QRS</title><link crossorigin="anonymous" href="/static/css/bootstrap.min.css" integrity="sha384-JcKb8q3iqJ61gNV9KGb8thSsNjpSL0n8PARn9HuZOnIxN0hoP+VmmDGMN5t9UJ0Z" rel="stylesheet"/><link crossorigin="anonymous" href="/static/css/roboto.css" integrity="sha384-oU1UczyCwpOCB4GNNCNhS01dWbh64NSqu5KbkfURH3HLpdrIDo9xDeEDGBG4I8ot" rel="stylesheet"/><link crossorigin="anonymous" href="/static/css/orbitron.css" integrity="sha384-QCV5LJg7LSEQTmGbdR4fec1ZBSF9/mX1SCpE/03yXtEz9z3jPPmlANT2A+PbCGLu" rel="stylesheet"/><link crossorigin="anonymous" href="/static/css/fontawesome.min.css" integrity="sha384-vp86vTRFVJgpjF9jiIGPEEqYqlDwgyBgEF109VFjmqGmIY/Y4HV4d3Gp2irVfcrp" rel="stylesheet"/><link crossorigin="anonymous" href="/leaflet.css" integrity="sha384-Eg+NzzpxiHf8n8FR0ootH/p/s0a33ljAFe4AqhcVbsQfR/WmVsHNIR1Uh37E0omq" rel="stylesheet"/><link href="/site.webmanifest" rel="manifest"/><link href="/images/qrs-192.png" rel="apple-touch-icon"/><meta content="#0b0f17" name="theme-color"/><link crossorigin="anonymous" href="/pages/quick-start.css" integrity="sha384-Y4q5VaAdR4v592mY4qArzcEl+gHiuCouYgL7dWj0MIwDw14CuGv6m/8BUmcdJ7t/" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/planner.css" integrity="sha384-k65Ushx+gXr8JBIuErI3TVPSvoSNCHf2IKMIa1l+o27bqk77Fad+hZJVkXXeKyt3" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/shared.css" integrity="sha384-cuBIoilm5/2U4pKjSuEDtV41ktrd6PvY8TxN1IsrD0dlcD7wXOLXF9g5pY3zMai4" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/account-navigation.css" integrity="sha384-+nq2DsJN2PPfEiBB1QwnTR79WcDwqpwji+ca3TAHEsWAJA8XvhKor/THlGoaRrEo" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/vehicle-marker.css" integrity="sha384-Wd/mmQ/w9b4ctmic88SRFkVHrZuYMimArWzoQV8Lk24nSog6cQVZzeTaR8hqfZwz" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/common.mjs" integrity="sha384-bXwQG+0/Ar72/86enekgVaEtBz6JYNAy1RPPxt2C7LlMVgZzV9BCVzxC+qd4julo" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/gps-guidance.mjs" integrity="sha384-hedzLEDHTfRAHK6avYcKqWqiddmJpelwgzu8XRrG5wE9NrbqlA05SKzK331Jlq16" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/live-navigation.mjs" integrity="sha384-xlK3/tYsQovzUNCLWERRYx+kYGOYWg2Wk+ts7+nq4lsMXGLWzPTisPYRBsWYMW6r" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/map-radar.mjs" integrity="sha384-lKnpFjRAj1OkuWKvMA0qchBoT646Cj4UWJ3m/aduZTtbjWhGTH/shpdn+wna6C3q" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/navigation-display.mjs" integrity="sha384-vWAJ8I2SAm5O3mEU0k3zjnNH1tteNh1s+z1iTjd+3uQx+ONCb992ENGR96mpRss6" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/navigation-voice.mjs" integrity="sha384-KSAPG33NvfTGPLQVp4bxESlEzPpbOnjIZSXWNF02jFlow8L9L6z/TU5ZqfobkrlJ" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/navigation-weather.mjs" integrity="sha384-b2xodPAznMoPV2tbtEgc9NfhFCpQwQKQcTDBTs79v5GAPeW3GCIYw/hwPgu1Wzya" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/naza-state.mjs" integrity="sha384-Ll9nzp15DaDKaz/gG2BYrCS1WHucvX4VlHuJ2jB0Cpf15fjnadykM1uz8umHkm8s" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner.mjs" integrity="sha384-gS1vg2rHhqRo0SitJ7+DcFaHsiFSgdavIbSP7hffbh4wm8GSOLwhPE1BelLnUBOa" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/quantum-ribbon.mjs" integrity="sha384-5xFld3OmKmkom+karITaakVygp8gn1H4DXvAGXAJJKFnFFyqrZC3mlAWTJReDVlH" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/quick-start.mjs" integrity="sha384-S4uArP7DSvgmscSwqv5mHX+rQhs2sTn+1mL4UkQ6HFCA7JRNbI0MSolLvB3VNRXu" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/route-comparison.mjs" integrity="sha384-X3S5gRX/6LvxxHw0brntY8qRaS20cfQ819HV1aYD/89RXCPxyG4guW0C/t10aDI5" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/route-progress.mjs" integrity="sha384-ZO9IQjUd0lpIHLZ0VN2UJ4SdLcsFNx+G2dSN0524GgWt5nJ28b7N19okQwfAGPVV" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/vehicle-guidance.mjs" integrity="sha384-zEjVv7t+i/My2FzRJ/lOHd9aFCZCBQCiWUsgUHiHwpayw6ukOvIy+Posvk8j/xhY" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/vehicle-marker.mjs" integrity="sha384-9vNExSk55g1YxvJ7ZJ4UDM4jqkXaE0NdM999Mn978NbKLc5S/YcCzEPjoUkfnM0C" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/voice-guidance.mjs" integrity="sha384-xtYV40d+bCg9AGR24k7a1SO/SagbmZa0B1UbWZV7JfLTM9kVz+INs9hsHECRCdQ/" rel="modulepreload"/></head><body><nav aria-label="Account navigation" class="sidebar account-navigation"><div class="navbar-brand">QRS</div><a aria-label="Home" href="/home"><i aria-hidden="true" class="fas fa-globe"></i><span>Home</span></a><a aria-current="page" aria-label="Dashboard" class="active" data-nav="dashboard" href="/dashboard"><i aria-hidden="true" class="fas fa-home"></i><span>Dashboard</span></a><a aria-label="User Settings" data-nav="settings" href="/settings/user"><i aria-hidden="true" class="fas fa-user-cog"></i><span>User Settings</span></a><a aria-label="Aircraft briefing" data-nav="aircraft" href="/aircraft"><i aria-hidden="true" class="fas fa-plane"></i><span>Aircraft briefing</span></a><form action="/auth/logout" class="qrs-logout-form" data-action="logout" method="post"><button aria-label="Logout" class="qrs-logout-button" type="submit"><i aria-hidden="true" class="fas fa-sign-out-alt"></i><span>Logout</span></button></form></nav><main class="content planner-content"><header class="planner-top"><div><span class="planner-kicker">QROADSCAN / ROUTE INTELLIGENCE</span><h1>See the route. Understand the uncertainty.</h1></div><div class="top-actions"><button id="openQuickStart" type="button">Quick start</button><span class="badge-pill" id="creditBalance">Loading account…</span><button id="fullscreen" type="button">Full screen</button></div></header><div class="planner-grid"><aside class="planner-panel"><section id="journeyInputs"><h2>Your journey</h2><p class="subtle">One workspace, from start to last-meter access.</p><label for="startPlace">Start</label><div class="place-row"><input autocomplete="off" id="startPlace" placeholder="Address, place, or latitude, longitude"/><button aria-label="Find start" id="findStart" type="button">Find</button></div><div class="place-results" id="startResults"></div><label for="endPlace">Destination</label><div class="place-row"><input autocomplete="off" id="endPlace" placeholder="Mall, complex, address, or coordinates"/><button aria-label="Find destination" id="findEnd" type="button">Find</button></div><div class="place-results" id="endResults"></div><div class="button-row"><button id="pickStart" type="button">Pick start on map</button><button id="pickEnd" type="button">Pick destination</button><button id="useLocation" type="button">Use my location</button><button id="fitRoute" type="button">Fit endpoints</button><button id="inspectStartAccess" type="button">Inspect start entrance</button><button id="inspectEndAccess" type="button">Inspect destination entrance</button></div><div class="journey-submit"><button class="primary-action" id="analyzeRoute" type="button">Plan with GPT-6 Luna · 1 credit</button><p class="subtle">Up to 5 free browser attempts daily (UTC), subject to shared caps. Choose both endpoints, then review the route.</p></div><label for="routeVehicle">Garage vehicle</label><select id="routeVehicle"><option value="">Generic road profile</option></select><div class="route-vehicle-preview" id="routeVehiclePreview"></div><p class="subtle">Road dimensions and restrictions need independent verification. <a href="/settings/user#garage">Manage garage</a> · <a href="/aircraft">Aircraft briefing</a></p><label for="travelMode">Travel mode</label><select id="travelMode"><option value="driving">Driving proposal</option><option value="walking">Walking / last-meter access</option></select><label for="routeObjective">Single-proposal objective</label><select id="routeObjective"><option value="balanced">Balanced</option><option value="fastest">Fastest estimate</option><option value="simplest">Simplest maneuvers</option><option value="caution">Lowest modeled caution</option><option value="fuel">Fuel economy</option></select><label for="routeNotes">Preferences and endpoint details</label><textarea id="routeNotes" maxlength="1200" placeholder="Entrance, apartment/unit number, accessibility needs, route preferences. Include readable directory/site-plan images for hidden entrances or unit numbers." rows="3"></textarea></section><details id="endpointVision"><summary>Endpoint vision &amp; image options</summary><p class="subtle">Switch to satellite, zoom to an entrance, then capture its view. You can also upload a site plan or directory photo.</p><div class="button-row"><button id="prepareAtlas" type="button">Preview automatic map atlas</button><button id="captureEndpoint" type="button">Capture endpoint view</button><label class="upload-label" for="contextImages">Upload images<input accept="image/png,image/jpeg" id="contextImages" multiple="" type="file"/></label><button id="clearImages" type="button">Clear images</button></div><div class="image-previews" id="imagePreviews"></div><p class="subtle" id="imageCount">0 / 2 context images</p></details><button class="compare-action" id="compareRoutes" title="Driving comparison requires four available credits; each admitted attempt can use one." type="button">Compare 4 objectives · up to 4 credits</button><button hidden="" id="stopComparison" type="button">Finish current requests &amp; stop</button><p class="subtle">Compare time, maneuvers, modeled caution and fuel. Admitted provider-consuming attempts use one credit each; duplicate paths may occur.</p><p class="subtle">Automatically captures labeled street details, overlapping corridor views, and close satellite/street views of both endpoints. Sends this image batch and up to two uploaded images to OpenAI. A context-only response consumes the admitted paid credit or free attempt because provider work ran. Raw images are not retained in saved reports. Weather estimates are sampled along the endpoint corridor.</p><p aria-live="polite" id="plannerStatus" role="status">Loading planner…</p><button hidden="" id="retryPlanner" type="button">Retry loading planner</button><details><summary>Saved reports</summary><button id="refreshReports" type="button">Refresh reports</button><div id="savedReports"></div></details></aside><section aria-label="Route map and analysis" class="map-workspace"><div class="map-toolbar"><button aria-controls="layerOptions radarTimeline" aria-expanded="false" id="mapLayers" type="button">Layers</button><div class="button-row" id="layerOptions"><button aria-pressed="true" id="streetLayer" type="button">Streets</button><button aria-pressed="false" id="satelliteLayer" type="button">Satellite</button><label class="radar-switch"><input id="radarToggle" type="checkbox"/> RainViewer</label></div></div><section aria-label="Route comparison" class="route-comparison" hidden="" id="routeComparison"></section><section aria-label="Full-screen GPS guidance" class="gps-guide" data-state="ready" hidden="" id="gpsGuide">
-<div class="nav-controls"><span class="nav-signal" id="gpsSignal" role="status">Route preview</span><button disabled="" id="gpsStart" type="button">Start guidance</button><button disabled="" id="gpsStop" type="button">Stop</button><button id="gpsExit" type="button">Exit</button></div>
-<div class="nav-display"><button aria-pressed="false" id="gpsCompact" type="button">Compact</button><button hidden="" id="gpsFloat" type="button">Float</button><label><input id="gpsWake" type="checkbox"/> Keep awake</label></div>
-<div class="maneuver-layout"><div aria-hidden="true" class="maneuver-icon" id="gpsManeuver">↑</div><div class="maneuver-copy"><span class="planner-kicker">NEXT PROPOSED MANEUVER</span><strong class="nav-turn-distance" id="gpsTurnDistance">—</strong><p aria-live="polite" class="gps-instruction" id="gpsInstruction">Load a route proposal, then start guidance.</p><p class="nav-road-name" id="gpsRoadName"></p></div></div>
-<p id="gpsDisplayNote" role="status">Keep the planner visible. Screen lock pauses GPS.</p><div class="nav-then" id="gpsThen">Upcoming section appears when GPS is tracking.</div>
-<div class="nav-secondary"><span>Time to maneuver <strong id="gpsTurnTime">—</strong></span><span>Accuracy <strong id="gpsAccuracy">—</strong></span><label><input checked="" id="gpsFollow" type="checkbox"/> Follow</label><label><input id="gpsVoice" type="checkbox"/> Voice</label></div>
-<details class="nav-voice-settings"><summary>Voice settings <span>AI-generated</span></summary><div class="button-row"><strong id="gpsVoiceInteraction">Listen only</strong><button aria-pressed="false" id="gpsMicToggle" type="button">Enable microphone</button></div><p aria-live="polite" id="gpsPreferenceStatus"></p><div class="nav-voice-grid"><label for="gpsVoiceMode">Speech engine<select id="gpsVoiceMode"><option value="gpt">GPT natural voice</option><option value="device">Device voice</option></select></label><label for="gpsVoicePreset">Delivery<select id="gpsVoicePreset"><option value="advanced">Advanced · descriptive</option><option value="atlas">Atlas · warm &amp; reflective</option><option value="clear">Clear · focused</option></select></label></div><div class="button-row"><button id="gpsVoicePreview" type="button">Preview voice</button><button disabled="" id="gpsVoiceSummary" type="button">Read route overview</button><button disabled="" id="gpsVoiceRepeat" type="button">Repeat next step</button><button disabled="" id="gpsVoiceTrip" type="button">Trip status</button><button hidden="" id="gpsVoiceAsk" type="button">Voice command</button><button disabled="" id="gpsVoiceRisk" type="button">Section risk</button><button disabled="" id="gpsVoiceWeather" type="button">Local weather</button><button disabled="" id="gpsVoiceMute" type="button">Mute</button></div><p class="subtle" hidden="" id="gpsVoiceHelp">Tap Voice command and say “where do I go next?”, “weather”, “risk score”, “trip status”, “overview” or “mute”. Your browser may process speech online.</p><div hidden="" id="gpsLivePanel"><button id="gpsLiveStart" type="button">Start live conversation</button><p aria-live="polite" id="gpsLiveStatus">Gleam · AI voice. Ask about your next turn, current risk or weather. Shares audio and guidance with OpenAI and rounded location with MET Norway for up to 5 minutes. Stop anytime.</p></div><p aria-live="polite" id="gpsVoiceStatus">Advanced · AI-generated voice</p></details><p class="subtle nav-current" id="gpsCurrent"></p>
-<p class="subtle nav-note">Unverified route proposal · obey road signs. Time estimates use current GPS speed.</p>
+<html data-page="dashboard" lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width,initial-scale=1,viewport-fit=cover" name="viewport"/>
+<meta content="#0c171f" name="theme-color"/>
+<title>Route planner &amp; scene scanner · QRoadScan</title>
+<link crossorigin="anonymous" href="/leaflet.css" integrity="sha384-Eg+NzzpxiHf8n8FR0ootH/p/s0a33ljAFe4AqhcVbsQfR/WmVsHNIR1Uh37E0omq" rel="stylesheet"/>
+<link href="/site.webmanifest" rel="manifest"/>
+<link href="/images/qrs-192.png" rel="apple-touch-icon"/>
+<link href="/images/roadmark.svg" rel="icon"/>
+<link crossorigin="anonymous" href="/pages/quick-start.css" integrity="sha384-Bhk8y9FCDt3/v5U9vxGtTPUOjwpNIx+BH5cqC46q8RHQWyj7DQMhBZFLlLZ6y2z7" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/planner.css" integrity="sha384-0+UT8+cN/TDwIMktMro8KTaCQfvyNNQMw5lQMc18P+58actPynrJWgyyJfLzRHdJ" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/shared.css" integrity="sha384-cuBIoilm5/2U4pKjSuEDtV41ktrd6PvY8TxN1IsrD0dlcD7wXOLXF9g5pY3zMai4" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/account-navigation.css" integrity="sha384-nD0ETemqyG9lxfefXtxJLdtJ+SB8/XneYumGk6KvjZE5oEXbiFRSaCuMMvTvs9Nm" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/vehicle-marker.css" integrity="sha384-Wd/mmQ/w9b4ctmic88SRFkVHrZuYMimArWzoQV8Lk24nSog6cQVZzeTaR8hqfZwz" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/common.mjs" integrity="sha384-NGiesPGsQjZapwSfAljxKV9EjEKSkJo4p0+AsPkW9EJ80QrvGD8IfIPb+AF69Qp3" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/gps-guidance.mjs" integrity="sha384-NHwU1D3Ys2zZFIcrZwynXVeemkofh8Kw22w4WpJ3duDy44zhYZDrV+deMn8PSTmX" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/live-navigation.mjs" integrity="sha384-k6Wz6AwT0H0VBLg2KJmWmiHZFY8JKiLbv4vXPpCzh+X2ilgIVN0l4QTmEqIsLkIe" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/map-radar.mjs" integrity="sha384-lKnpFjRAj1OkuWKvMA0qchBoT646Cj4UWJ3m/aduZTtbjWhGTH/shpdn+wna6C3q" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/nav-collapse.mjs" integrity="sha384-1H3X2wZdnfa+QXl+ehC4INGc/GEm/VbWcC1hJiFrX7XyB0gOm9JcNZYRIQx/ktcY" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/navigation-display.mjs" integrity="sha384-iUgl0/oErhQB00jKP9BsSXKTF/dkGBvpMYMqDi/TG3+nUoY3idSwTy6SU4jBNCIX" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/navigation-voice.mjs" integrity="sha384-xtIrShJ+oEwtP4oAqq26VCZV2ZQsDN31zYDJY1k6+ebGBmg5A13uozdcygH26qXm" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/navigation-weather.mjs" integrity="sha384-b2xodPAznMoPV2tbtEgc9NfhFCpQwQKQcTDBTs79v5GAPeW3GCIYw/hwPgu1Wzya" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/naza-state.mjs" integrity="sha384-Ll9nzp15DaDKaz/gG2BYrCS1WHucvX4VlHuJ2jB0Cpf15fjnadykM1uz8umHkm8s" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-data.mjs" integrity="sha384-O94lMghbmFO/QuyQmvf6gwmqUgoDi869Rsbcaa0mMj8iat4fE5im98RaPJHHMRGn" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-map.mjs" integrity="sha384-bSaDezLKVke56buCQnJbjG5MVFEMhTK9bUowv6YbxHUbrPNaFeQvTrr4v8EsDZae" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-review.mjs" integrity="sha384-N7Ttd7uiHP2bE1lEMcAhvaty+sw+nmAEMjGzEeHCPhoBGLuGSyz5V9cx6FGQ//Qt" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner-sections.mjs" integrity="sha384-+AfemxsEQ/WnXUC7Ff8C1FYMmdDxXJQMZ7GUKjprcE01+sQ+E3CgfG/vu52Rd/Dq" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/planner.mjs" integrity="sha384-XiacPh6MSqR5t9kcytch3NGXY3yVOhJJiz3FWN45swkvUxEgCyavVueQZ8dEKjaa" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/quantum-ribbon.mjs" integrity="sha384-NV7huQ8PYSiq8cm7jJu7hgJATuSLZUtRnVe+VvDVtQKAzLkSf9/vBs/xdECDN+Zg" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/quick-start.mjs" integrity="sha384-v7hXEccWhdA7o+DWPLB0ZiRDBPPSSdHfCITNCK0XIJQzi5A4S1BsK0SEVJwUEBwe" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/route-comparison.mjs" integrity="sha384-e22FHufGcgNytGcqD0MjfntOycbSv1yHlZ8hUChs7HJQgp0NawbZ41jNAcggfthw" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/route-progress.mjs" integrity="sha384-ZO9IQjUd0lpIHLZ0VN2UJ4SdLcsFNx+G2dSN0524GgWt5nJ28b7N19okQwfAGPVV" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/scene-fields.mjs" integrity="sha384-GOWKVofPM7iwr3i5suw4FbFvg8XjrdIf37nULj4EUMDUmn1WrWvcd3cBpN6KOBNe" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/vehicle-guidance.mjs" integrity="sha384-zEjVv7t+i/My2FzRJ/lOHd9aFCZCBQCiWUsgUHiHwpayw6ukOvIy+Posvk8j/xhY" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/vehicle-marker.mjs" integrity="sha384-9vNExSk55g1YxvJ7ZJ4UDM4jqkXaE0NdM999Mn978NbKLc5S/YcCzEPjoUkfnM0C" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/voice-guidance.mjs" integrity="sha384-xtYV40d+bCg9AGR24k7a1SO/SagbmZa0B1UbWZV7JfLTM9kVz+INs9hsHECRCdQ/" rel="modulepreload"/></head>
+<body>
+<nav aria-label="Account navigation" class="sidebar account-navigation">
+<a aria-label="QRoadScan home" class="navbar-brand" href="/home"><img alt="" height="32" src="/images/roadmark.svg" width="32"/>QRoadScan</a>
+<a href="/settings/user" id="creditBalance">Loading account…</a><button aria-controls="accountLinks" aria-expanded="false" aria-label="Account menu" class="navbar-toggler" type="button"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#menu"></use></svg></button>
+<div class="navbar-collapse" id="accountLinks">
+<a aria-current="page" class="active" data-nav="dashboard" href="/dashboard"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#route"></use></svg>Dashboard</a>
+<a href="/settings/user#garage"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#drive"></use></svg>Garage</a>
+<a data-nav="aircraft" href="/aircraft"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#aircraft"></use></svg>Aircraft</a>
+<a data-nav="settings" href="/settings/user"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#settings"></use></svg>Settings</a>
+<form action="/auth/logout" class="qrs-logout-form" data-action="logout" method="post"><button class="qrs-logout-button" type="submit"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#exit"></use></svg>Log out</button></form>
+</div>
+</nav>
+<main class="content planner-content">
+<div class="planner-grid">
+<aside aria-label="Road scanner" class="planner-panel">
+<header class="planner-top">
+<div aria-label="Workspace" class="workspace-tabs" role="group">
+<button aria-controls="mapWorkspace" aria-expanded="true" aria-label="Hide map" id="toggleMap" title="Hide map"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#collapse"></use></svg></button>
+<button aria-pressed="true" id="routeTab"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#route"></use></svg>Route</button>
+<button aria-pressed="false" id="sceneTab"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#scan"></use></svg>Scene scan</button>
+<button aria-pressed="false" id="reportsTab"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#history"></use></svg>History</button>
+</div>
+</header>
+<div class="planner-body">
+<div class="feedback" id="feedback">
+<p aria-live="polite" id="plannerStatus" role="status">Loading planner…</p>
+<button hidden="" id="retryPlanner">Retry loading planner</button>
+<button hidden="" id="stopComparison">Stop after current requests</button>
+<button aria-label="Dismiss message" hidden="" id="dismissStatus"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#close"></use></svg></button>
+</div>
+<button hidden="" id="reopenReview"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#back"></use></svg>Return to review</button>
+<div id="editor">
+<div class="row-title"><h1 id="editorTitle">Plan a route</h1><button class="link-button" id="openQuickStart"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#help"></use></svg>Quick start</button></div>
+<fieldset disabled="" id="journeyInputs">
+<div class="endpoints">
+<div class="endpoint">
+<div class="row-title">
+<label for="startPlace"><span class="letter">A</span><span id="startLabel">Start</span></label>
+<button class="link-button" id="useLocation"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#locate"></use></svg>Use my location</button>
+</div>
+<div class="place-row">
+<input aria-controls="startResults" autocomplete="off" enterkeyhint="search" id="startPlace" placeholder="Address or coordinates" type="search"/>
+<button aria-label="Find start" id="findStart" title="Find start"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#search"></use></svg></button>
+<button aria-label="Pick start on map" aria-pressed="false" id="pickStart" title="Pick start on map"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#pin"></use></svg></button>
+</div>
+<div class="place-results" id="startResults"></div>
+</div>
+<div class="endpoint">
+<div class="row-title">
+<label for="endPlace"><span class="letter end">B</span>Destination</label>
+<button class="link-button" id="swapPoints"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#swap"></use></svg>Swap</button>
+</div>
+<div class="place-row">
+<input aria-controls="endResults" autocomplete="off" enterkeyhint="search" id="endPlace" placeholder="Where to?" type="search"/>
+<button aria-label="Find destination" id="findEnd" title="Find destination"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#search"></use></svg></button>
+<button aria-label="Pick destination on map" aria-pressed="false" id="pickEnd" title="Pick destination on map"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#pin"></use></svg></button>
+</div>
+<div class="place-results" id="endResults"></div>
+</div>
+</div>
+<p class="subtle" id="endpointTip">Search for a place or use the pin to pick it on the map.</p>
+<section aria-label="Route settings" id="routeForm">
+<div class="field-pair">
+<label for="travelMode">Travel mode<select id="travelMode"><option value="driving">Driving</option><option value="walking">Walking</option></select></label>
+<label for="routeObjective">Preference<select id="routeObjective"><option value="balanced">Balanced</option><option value="fastest">Fastest estimate</option><option value="simplest">Fewest turns</option><option value="caution">Lowest caution</option><option value="fuel">Fuel economy</option></select></label>
+</div>
+<div class="options-group">
+<details id="routePreferences">
+<summary><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#options"></use></svg>Vehicle &amp; notes <span id="optionsSummary">Generic</span></summary>
+<div class="option-body">
+<label for="routeVehicle">Garage vehicle<select id="routeVehicle"><option value="">Generic road profile</option></select></label>
+<div class="route-vehicle-preview" id="routeVehiclePreview"></div>
+<p class="subtle">Verify restrictions and clearance independently. <a href="/settings/user#garage">Manage garage</a></p>
+<label for="routeNotes">Preferences and access details<textarea id="routeNotes" maxlength="1200" placeholder="Entrance, unit, accessibility needs or preferences" rows="3"></textarea></label>
+</div>
+</details>
+<details id="endpointVision">
+<summary><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#photo"></use></svg>Entrances &amp; images <span id="imageCount">0 / 2</span></summary>
+<div class="option-body">
+<p class="subtle">Zoom in to inspect a pin. Capture the map or upload a directory or site plan. Confirm access on site.</p>
+<div class="button-row"><button id="inspectStartAccess">Inspect start</button><button id="inspectEndAccess">Inspect destination</button></div>
+<div class="button-row"><button id="captureEndpoint">Capture view</button><label class="upload-label">Upload images<input accept="image/png,image/jpeg" id="contextImages" multiple="" type="file"/></label></div>
+<div class="image-previews" id="imagePreviews"></div>
+<button hidden="" id="clearImages">Clear images</button>
+<button id="prepareAtlas">Preview map atlas · no credit</button>
+</div>
+</details>
+</div>
 </section>
-<section aria-label="Journey progress" class="nav-journey" hidden="" id="gpsJourney"><div class="journey-heading"><div><span class="planner-kicker">YOUR JOURNEY</span><strong id="gpsArrival">—</strong><small>Arrival at current pace</small></div><div class="nav-speed"><strong id="gpsSpeed">—</strong><small>GPS speed</small></div></div><div class="journey-metrics"><span>Remaining <strong id="gpsRemaining">—</strong></span><span>Travel time <strong id="gpsDuration">—</strong></span><span id="gpsSection">No active route</span></div><progress aria-label="Route progress" id="gpsProgress" max="100" value="0"></progress><div class="journey-actions"><button class="nav-risk" id="gpsRisk" title="Inspect current section caution" type="button">Caution —</button><button id="gpsRecenter" type="button">Recenter</button><button id="gpsOverview" type="button">Overview</button></div></section><div aria-label="Select start and destination on the map" id="locationMap"></div><div class="radar-controls"><div hidden="" id="radarTimeline"><div class="radar-heading"><strong>RainViewer frame</strong><button id="radarRegional" type="button">Regional view</button></div><input aria-label="Recent RainViewer frame" id="radarFrame" max="0" min="0" type="range" value="0"/><div aria-label="RainViewer playback" class="radar-playback" role="group"><button aria-pressed="false" disabled="" id="radarPlay" type="button">Play</button><button disabled="" id="radarStop" type="button">Stop</button></div><p aria-live="polite" id="radarStatus" role="status">Loading precipitation imagery…</p></div><div class="radar-legend"><span>Precipitation</span><i class="rain-light"></i> light <i class="rain-heavy"></i> heavy <span>Clear tiles can mean no detected precipitation or limited coverage.</span></div></div><div class="route-legend"><strong>Chromographic caution ribbons</strong><span><i style="background:#43d17a"></i>Lower</span><span><i style="background:#f6c454"></i>Moderate</span><span><i style="background:#ff6a6a"></i>Elevated</span><span><i style="background:#8796ac"></i>Unknown / unsupported</span><small>Model-generated caution index; basis shown per section. Not accident probability.</small></div><section aria-label="Quantum-inspired ribbon state" class="quantum-card"><div class="quantum-heading"><div><span class="planner-kicker">NAZA / TWO-QUBIT CIRCUIT</span><strong>Chromographic state</strong></div><label><input checked="" id="quantumToggle" type="checkbox"/> On</label></div><div class="quantum-main"><strong id="quantumBalance">—</strong><span id="quantumStatus">SIMULATED · visual layer only</span></div><div aria-label="Simulated state populations" class="quantum-bars" id="quantumBars"></div><details><summary>State provenance</summary><p>⟨Z₀⟩ / ⟨Z₁⟩ <span id="quantumEV">—</span></p><p>Entanglement <span id="quantumEntropy">—</span></p><p>Inputs <span id="quantumInputs">—</span></p><p>SHA-256 <span id="quantumReceipt">—</span></p><p>Simulated circuit controls ribbon fringe and pulse. Road shape and risk scores stay unchanged. Turn off for the baseline ribbon.</p></details></section><section class="analysis-panel" hidden="" id="analysisPanel"><div class="analysis-heading"><div><span class="planner-kicker" id="routeModel"></span><h2>Route review</h2></div><button id="closeAnalysis" type="button">Hide review</button></div><p id="routeSummary"></p><section class="truck-route-review" hidden="" id="truckRouteReview"></section><details class="auto-imagery-panel" open=""><summary>Automatic endpoint zooms &amp; mapping atlas</summary><p class="subtle" id="autoImageryStatus"></p><div class="auto-imagery" id="autoImagery"></div><p class="subtle">Click a view to zoom there. Detail maps/imagery © Esri and contributors. Capture time is not imagery acquisition time; imagery dates may be unknown.</p></details><div class="weather-chips" id="routeWeather"></div><p class="subtle">Weather estimates: <a href="https://www.met.no/en/free-meteorological-data" rel="noopener noreferrer" target="_blank">MET Norway</a> · <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener noreferrer" target="_blank">CC BY 4.0</a>. Radar: RainViewer; coverage may be incomplete.</p><h3>Proposed section-by-section directions</h3><p class="subtle">Check street access, signs, crossings and actual conditions. Apartment/unit access is only identifiable when visible in supplied imagery.</p><div id="sectionSteps"></div><h3>Endpoint guidance</h3><ul id="endpointGuidance"></ul><h3>Uncertainty and checks</h3><ul id="routeLimitations"></ul></section></section></div></main><dialog aria-labelledby="quickStartTitle" id="quickStartDialog"><div class="quick-start-shell"><div class="quick-start-heading"><span class="planner-kicker">WELCOME TO QROADSCAN</span><button aria-label="Close quick start" id="skipQuickStart" type="button">Do this later</button></div><p aria-live="polite" class="subtle" id="quickStartProgress"></p><h2 id="quickStartTitle" tabindex="-1"></h2><p id="quickStartBody"></p><ul id="quickStartTips"></ul><p aria-live="polite" id="quickStartMessage" role="status"></p><div class="quick-start-actions"><button id="quickStartBack" type="button">Back</button><button class="primary-action" id="quickStartNext" type="button">Next</button></div></div></dialog><a class="qrs-terms-link" href="/terms">Terms of Service</a><script crossorigin="anonymous" defer="True" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" src="/leaflet.js"></script><script crossorigin="anonymous" integrity="sha384-gS1vg2rHhqRo0SitJ7+DcFaHsiFSgdavIbSP7hffbh4wm8GSOLwhPE1BelLnUBOa" src="/pages/planner.mjs" type="module"></script></body></html>
+<section aria-label="Observed conditions" hidden="" id="sceneForm">
+<p class="subtle">Use A for the observation point. A destination name is enough for B. Enter only what you observed.</p>
+<div class="field-pair">
+<label>Vehicle<select id="sceneVehicle"><option>Car</option><option>Motorcycle</option><option>Truck</option><option>Bicycle</option><option>Bus</option><option>Pedestrian</option><option>Other</option></select></label>
+<label>Scan model<select id="sceneModel"><option value="">Loading…</option></select></label>
+</div>
+<div class="observations">
+<div class="row-title">
+<h2 id="observationTitle">Quick add</h2>
+<button class="link-button" id="resetObservations" type="button">Clear</button>
+</div>
+<div aria-labelledby="observationTitle" class="observation-options" role="group">
+<button data-observation="weather" data-value="Rain" type="button"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#rain"></use></svg>Rain</button>
+<button data-observation="weather" data-value="Fog" type="button"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#fog"></use></svg>Fog</button>
+<button data-observation="weather" data-value="Snow" type="button"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#snow"></use></svg>Snow</button>
+<button data-observation="traffic" data-value="Heavy" type="button"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#traffic"></use></svg>Heavy traffic</button>
+<button data-observation="obstacles" data-value="Roadwork" type="button"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#cone"></use></svg>Roadwork</button>
+<button data-observation="obstacles" data-value="Debris" type="button"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#debris"></use></svg>Debris</button>
+</div>
+<p class="subtle" id="observationStatus" role="status"></p>
+</div>
+<div class="field-pair">
+<label>Weather<input id="weather" list="weatherChoices" maxlength="96" placeholder="e.g. Fog"/></label>
+<label>Traffic<input id="traffic" list="trafficChoices" maxlength="96" placeholder="e.g. Heavy"/></label>
+</div>
+<datalist id="weatherChoices"><option>Clear</option><option>Rain</option><option>Fog</option><option>Snow</option><option>High wind</option></datalist>
+<datalist id="trafficChoices"><option>Light</option><option>Moderate</option><option>Heavy</option><option>Stop and go</option></datalist>
+<label>Road type<input id="road_type" list="roadChoices" maxlength="96" placeholder="City street, highway, unpaved…"/></label>
+<datalist id="roadChoices"><option>City street</option><option>Highway</option><option>Rural road</option><option>Unpaved</option></datalist>
+<label>Obstacles<textarea id="obstacles" maxlength="512" placeholder="Construction, debris, standing water…" rows="2"></textarea></label>
+<details><summary>Additional observations</summary><label>Notes and sources<textarea id="sensor_notes" maxlength="1000" rows="3"></textarea></label></details>
+<p class="subtle" id="sceneDisclosure">The selected model receives your location, destination and observations. Blank fields are unknown. This is a model estimate, not live sensing.</p>
+</section>
+</fieldset>
+<div class="scan-action">
+<button aria-describedby="allowance routeDisclosure" class="primary-action" disabled="" id="analyzeRoute"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#route"></use></svg><span id="actionLabel">Plan route</span><span class="cost">1 scan</span></button>
+</div>
+<div class="journey-submit">
+<button hidden="" id="endPending">Stop checking and view history</button>
+<button disabled="" id="compareRoutes"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#compare"></use></svg>Compare routes<span class="cost">Up to 4 scans</span></button>
+<p class="subtle" id="allowance"></p>
+<p class="subtle" id="routeDisclosure">OpenAI receives the route, notes, map views and added images. Each attempt uses a scan once provider work starts, even if more detail is needed.</p>
+<details id="planInfo"><summary>How planning works</summary>
+<p class="subtle">The planner uses <span id="modelName">GPT-6 Luna</span> with street and satellite views, endpoint details and corridor weather. Raw images are excluded from saved reports. Comparisons request time, turns, caution and fuel separately. Paths may repeat.</p>
+</details>
+</div>
+</div>
+<section hidden="" id="historyPanel">
+<div class="row-title"><h1>Saved reports</h1><button class="link-button" id="refreshReports">Refresh</button></div>
+<p class="subtle">Up to 100 reports from the last 90 days. Opening a report replaces your draft and clears added images.</p>
+<label for="reportFilter">Show<select id="reportFilter"><option value="">All reports</option><option value="route">Routes</option><option value="scan">Scenes</option></select></label>
+<div id="savedReports"></div>
+<button hidden="" id="moreReports">Show more</button>
+</section>
+<section hidden="" id="review">
+<div class="row-title">
+<button class="link-button" id="closeAnalysis"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#back"></use></svg>Edit journey</button>
+<button hidden="" id="showGuidance"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#navigate"></use></svg>Guidance</button>
+</div>
+<section aria-label="Route comparison" class="route-comparison" hidden="" id="routeComparison"></section>
+<section aria-label="Report" hidden="" id="analysisPanel">
+<p class="planner-kicker" id="routeModel"></p>
+<h1 id="reviewHeading" tabindex="-1">Route review</h1>
+<div id="routeStats"></div>
+<button aria-controls="sectionDialog" aria-haspopup="dialog" hidden="" id="openSections">
+<span class="row-title"><strong id="sectionCount"></strong><span>Browse <svg aria-hidden="true" class="icon"><use href="/images/tools.svg#arrow"></use></svg></span></span>
+<span aria-hidden="true" class="caution-strip" id="sectionStrip"></span>
+<span id="sectionBreakdown"></span>
+</button>
+<div id="routeSummary"></div>
+<div hidden="" id="sceneReview"></div>
+<section class="truck-route-review" hidden="" id="truckRouteReview"></section>
+<div id="routeDetails">
+<p class="safety">Unverified proposal. Check signs, actual conditions, street access and entrances before travel.</p>
+<details class="route-legend">
+<summary>Modeled caution</summary>
+<div><span><i class="lower"></i>Lower · 0–39</span><span><i class="moderate"></i>Moderate · 40–74</span><span><i class="elevated"></i>Elevated · 75–100</span><span><i class="unknown"></i>Unknown</span></div>
+<p class="subtle">Scores describe modeled caution, not accident probability. Dashed lines indicate unknown scores or unsupported geometry.</p>
+</details>
+<details><summary>Weather along the corridor</summary>
+<div class="weather-chips" id="routeWeather"></div>
+<p class="subtle">Estimates from <a href="https://www.met.no/en/free-meteorological-data" rel="noopener noreferrer" target="_blank">MET Norway</a> · <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener noreferrer" target="_blank">CC BY 4.0</a></p>
+</details>
+<details><summary>Endpoint guidance &amp; limits</summary><ul id="endpointGuidance"></ul><ul id="routeLimitations"></ul></details>
+</div>
+<details class="auto-imagery-panel" id="atlasPanel">
+<summary>Map atlas &amp; endpoint views</summary><p class="subtle" id="autoImageryStatus"></p><div class="auto-imagery" id="autoImagery"></div>
+<p class="subtle">Select a view to zoom. Imagery © Esri and contributors. Capture time does not indicate imagery age. Verify unit access independently.</p>
+</details>
+<details id="ribbonSettings"><summary>Ribbon visualization</summary>
+<section aria-label="Quantum-inspired ribbon state" class="quantum-card">
+<div class="quantum-heading">
+<div><span class="planner-kicker">NAZA / TWO-QUBIT CIRCUIT</span><strong>Chromographic state</strong></div><label><input checked="" id="quantumToggle" type="checkbox"/> On</label></div>
+<div class="quantum-main"><strong id="quantumBalance">—</strong><span id="quantumStatus">SIMULATED · visual layer only</span></div>
+<div aria-label="Simulated state populations" class="quantum-bars" id="quantumBars"></div><details><summary>State provenance</summary>
+<p>⟨Z₀⟩ / ⟨Z₁⟩ <span id="quantumEV">—</span></p>
+<p>Entanglement <span id="quantumEntropy">—</span></p>
+<p>Inputs <span id="quantumInputs">—</span></p>
+<p>SHA-256 <span id="quantumReceipt">—</span></p>
+<p>Simulated circuit controls ribbon fringe and pulse. Road shape and risk scores stay unchanged. Turn off for the baseline ribbon.</p></details></section>
+</details>
+<section id="directions">
+<h2>Proposed directions</h2>
+<div id="sectionSteps"></div>
+</section>
+</section>
+</section>
+</div>
+<a class="qrs-terms-link" href="/terms">Terms of Service</a></aside>
+<section aria-label="Route map and guidance" class="map-workspace" id="mapWorkspace">
+<div aria-label="Route map. Select a pin in the form to place a point." id="locationMap"></div>
+<div class="map-toolbar">
+<button id="muteGuide" title="Mute voice and stop listening" type="button"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#mute"></use></svg>Mute</button>
+<button aria-controls="layerOptions" aria-expanded="false" id="mapLayers"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#layers"></use></svg>Layers</button>
+<button aria-label="Fit endpoints" id="fitRoute" title="Fit endpoints"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#fit"></use></svg></button>
+<button aria-label="Full screen" id="fullscreen" title="Full screen"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#expand"></use></svg></button>
+<div hidden="" id="layerOptions">
+<div class="button-row"><button aria-pressed="true" id="streetLayer">Streets</button><button aria-pressed="false" id="nightLayer">Night</button><button aria-pressed="false" id="satelliteLayer">Satellite</button></div>
+<label class="radar-switch"><input id="radarToggle" type="checkbox"/> RainViewer radar</label>
+<div class="radar-controls">
+<div hidden="" id="radarTimeline">
+<div class="radar-heading"><strong>RainViewer frame</strong>
+<button id="radarRegional" type="button">Regional view</button></div><input aria-label="Recent RainViewer frame" id="radarFrame" max="0" min="0" type="range" value="0"/>
+<div aria-label="RainViewer playback" class="radar-playback" role="group">
+<button aria-pressed="false" disabled="" id="radarPlay" type="button">Play</button>
+<button disabled="" id="radarStop" type="button">Stop</button></div>
+<p aria-live="polite" id="radarStatus" role="status">Loading precipitation imagery…</p></div>
+<div class="radar-legend"><span>Precipitation</span><i class="rain-light"></i> light <i class="rain-heavy"></i> heavy <span>Clear tiles can mean no detected precipitation or limited coverage.</span></div></div>
+</div>
+</div>
+<div hidden="" id="mapWarning"><span role="status">Some map tiles are unavailable.</span><button id="retryTiles">Retry</button></div>
+<div hidden="" id="pickHint"><span id="pickText"></span><button id="cancelPick">Cancel</button></div>
+<output aria-live="off" id="mapCenter"></output>
+<button aria-label="Back to planner" hidden="" id="exitMap" title="Back to planner"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#back"></use></svg><span>Back to planner</span></button>
+<section aria-label="Full-screen GPS guidance" class="gps-guide" data-state="ready" hidden="" id="gpsGuide">
+<div class="nav-controls"><span class="nav-signal" id="gpsSignal" role="status">Route preview</span>
+<button aria-controls="guidanceSettings" aria-haspopup="dialog" aria-label="Guidance settings" id="openGuidanceSettings" title="Guidance settings" type="button"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#options"></use></svg></button>
+<button disabled="" id="gpsStart" type="button">Start guidance</button>
+<button disabled="" id="gpsStop" type="button">Stop</button>
+<button id="gpsExit" type="button">Exit</button></div>
+<div hidden="" id="previewSteps">
+<button aria-label="Previous section" id="previewPrev"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#back"></use></svg></button>
+<button aria-controls="sectionDialog" aria-haspopup="dialog" id="previewIndex" title="Browse route sections" type="button"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#menu"></use></svg><span></span></button>
+<button aria-label="Next section" id="previewNext"><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#arrow"></use></svg></button>
+</div>
+<div class="maneuver-layout">
+<div aria-hidden="true" class="maneuver-icon" id="gpsManeuver">↑</div>
+<div class="maneuver-copy"><span class="planner-kicker"><span id="gpsCueTitle">NEXT PROPOSED MANEUVER</span></span><strong class="nav-turn-distance" id="gpsTurnDistance">—</strong>
+<p aria-live="polite" class="gps-instruction" id="gpsInstruction">Load a route proposal, then start guidance.</p>
+<p class="nav-road-name" id="gpsRoadName"></p></div></div>
+<div class="nav-then" id="gpsThen">Upcoming section appears when GPS is tracking.</div>
+<div class="nav-secondary"><span>Time to maneuver <strong id="gpsTurnTime">—</strong></span><span>Accuracy <strong id="gpsAccuracy">—</strong></span><label><input checked="" id="gpsFollow" type="checkbox"/> Follow</label></div>
+<p class="subtle nav-current" id="gpsCurrent"></p>
+</section>
+<section aria-label="Journey progress" class="nav-journey" hidden="" id="gpsJourney">
+<div class="journey-heading">
+<div><span class="planner-kicker">YOUR JOURNEY</span><strong id="gpsArrival">—</strong><small>Arrival at current pace</small></div>
+<div class="nav-speed"><strong id="gpsSpeed">—</strong><small>GPS speed</small></div></div>
+<div class="journey-metrics"><span><span id="gpsDistanceLabel">Remaining</span> <strong id="gpsRemaining">—</strong></span><span><span id="gpsDurationLabel">Travel time</span> <strong id="gpsDuration">—</strong></span><span id="gpsSection">No active route</span></div>
+<progress aria-label="Route progress" id="gpsProgress" max="100" value="0"></progress>
+<div class="journey-actions">
+<button class="nav-risk" id="gpsRisk" title="Inspect current section caution" type="button">Caution —</button>
+<button id="gpsRecenter" type="button">Recenter</button>
+<button id="gpsOverview" type="button">Overview</button></div>
+<p class="nav-note">Unverified route · Follow posted signs</p></section>
+</section>
+</div>
+<dialog aria-labelledby="guidanceSettingsTitle" class="planner-dialog" id="guidanceSettings">
+<form class="dialog-head" method="dialog">
+<h2 id="guidanceSettingsTitle">Guidance settings</h2>
+<button aria-label="Close guidance settings" autofocus=""><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#close"></use></svg></button>
+</form>
+<div class="settings-scroll">
+<div class="nav-display">
+<button aria-pressed="false" id="gpsCompact" type="button">Compact view</button>
+<label><input id="gpsWake" type="checkbox"/> Keep awake</label>
+<button hidden="" id="gpsFloat" type="button">Float</button>
+</div>
+<p id="gpsDisplayNote" role="status">Keep the planner visible. Screen lock pauses GPS.</p>
+<label class="enable-voice"><input id="gpsVoice" type="checkbox"/> Spoken directions</label>
+<details class="nav-voice-settings" open=""><summary>Voice settings <span>AI-generated</span></summary>
+<div class="button-row"><strong id="gpsVoiceInteraction">Listen only</strong>
+<button aria-pressed="false" id="gpsMicToggle" type="button">Enable microphone</button></div>
+<p aria-live="polite" id="gpsPreferenceStatus"></p>
+<div class="nav-voice-grid"><label for="gpsVoiceMode">Speech engine<select id="gpsVoiceMode"><option value="gpt">GPT natural voice</option><option value="device">Device voice</option></select></label><label for="gpsVoicePreset">Delivery<select id="gpsVoicePreset"><option value="advanced">Advanced · descriptive</option><option value="atlas">Atlas · warm &amp; reflective</option><option value="clear">Clear · focused</option></select></label></div>
+<div class="button-row">
+<button id="gpsVoicePreview" type="button">Preview voice</button>
+<button disabled="" id="gpsVoiceSummary" type="button">Read route overview</button>
+<button disabled="" id="gpsVoiceRepeat" type="button">Repeat next step</button>
+<button disabled="" id="gpsVoiceTrip" type="button">Trip status</button>
+<button hidden="" id="gpsVoiceAsk" type="button">Voice command</button>
+<button disabled="" id="gpsVoiceRisk" type="button">Section risk</button>
+<button disabled="" id="gpsVoiceWeather" type="button">Local weather</button>
+<button disabled="" id="gpsVoiceMute" type="button">Mute</button></div>
+<p class="subtle" hidden="" id="gpsVoiceHelp">Tap Voice command and say “where do I go next?”, “weather”, “risk score”, “trip status”, “overview” or “mute”. Your browser may process speech online.</p>
+<div hidden="" id="gpsLivePanel">
+<button id="gpsLiveStart" type="button">Start live conversation</button>
+<p aria-live="polite" id="gpsLiveStatus">Gleam · AI voice. Ask about your next turn, current risk or weather. Shares audio and guidance with OpenAI and rounded location with MET Norway for up to 5 minutes. Stop anytime.</p></div>
+<p aria-live="polite" id="gpsVoiceStatus">Advanced · AI-generated voice</p></details>
+</div>
+</dialog>
+<dialog aria-labelledby="sectionTitle" class="planner-dialog" id="sectionDialog">
+<form class="dialog-head" method="dialog">
+<h2 id="sectionTitle">Route sections</h2>
+<button aria-label="Close route sections" autofocus=""><svg aria-hidden="true" class="icon"><use href="/images/tools.svg#close"></use></svg></button>
+</form>
+<div class="section-options">
+<input aria-label="Find a street or instruction" id="sectionQuery" placeholder="Find a street or turn" type="search"/>
+<select aria-label="Filter by modeled caution" id="sectionFilter"></select>
+</div>
+<p class="subtle" id="sectionHint" role="status"></p>
+<ol id="sectionList"></ol>
+</dialog>
+<dialog aria-labelledby="compareTitle" id="compareDialog">
+<h2 id="compareTitle">Compare four routes?</h2>
+<p>Request the fastest, simplest, lowest caution and fuel economy options. This can use up to four scans. Some routes may be identical.</p>
+<p class="subtle">An attempt can count even when the model needs more information. Stopping leaves requests already in progress running.</p>
+<form class="button-row" method="dialog"><button autofocus="" value="cancel">Cancel</button><button class="primary-action" value="compare">Compare</button></form>
+</dialog>
+</main>
+<dialog aria-labelledby="quickStartTitle" id="quickStartDialog">
+<div class="quick-start-shell">
+<div class="quick-start-heading"><span class="planner-kicker">WELCOME TO QROADSCAN</span>
+<button aria-label="Close quick start" id="skipQuickStart" type="button">Skip guide</button></div>
+<p aria-live="polite" class="subtle" id="quickStartProgress"></p>
+<progress aria-hidden="true" id="quickStartBar" max="4" value="1"></progress>
+<h2 id="quickStartTitle" tabindex="-1"></h2>
+<p id="quickStartBody"></p><ul id="quickStartTips"></ul>
+<div class="quick-start-actions">
+<button id="quickStartBack" type="button">Back</button>
+<button class="primary-action" id="quickStartNext" type="button">Next</button></div></div></dialog>
+<script crossorigin="anonymous" integrity="sha384-1H3X2wZdnfa+QXl+ehC4INGc/GEm/VbWcC1hJiFrX7XyB0gOm9JcNZYRIQx/ktcY" src="/pages/nav-collapse.mjs" type="module"></script><script crossorigin="anonymous" defer="True" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" src="/leaflet.js"></script><script crossorigin="anonymous" integrity="sha384-XiacPh6MSqR5t9kcytch3NGXY3yVOhJJiz3FWN45swkvUxEgCyavVueQZ8dEKjaa" src="/pages/planner.mjs" type="module"></script></body>
+</html>

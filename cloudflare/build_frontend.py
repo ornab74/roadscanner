@@ -48,13 +48,6 @@ def route(name: str, **kwargs: str) -> str:
 
 home_node = next(n for n in TREE.body if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.target.id == 'HOME_UI_TEXT')
 HOME_TEXT = ast.literal_eval(home_node.value)['en'].copy()
-HOME_TEXT.update({
-    'kicker':'Road intelligence and safety awareness.',
-    'live_risk_preview':'Grok guess mode',
-    'read_body':'The colorwheel uses Grok guess mode with the original prompt, color mapping, confidence display and breathing animation. Each refresh creates a new simulated reading; no login or location permission is needed.',
-    'waiting':'Sign in and run a scan to see your assessment.',
-    'watch_wheel':'Explore the colorwheel design, then open your dashboard for an assessment from supplied observations.',
-})
 BASE = dict(url_for=route,session={'is_admin':False},posts=[],csrf_token=lambda:'',current_language='en',
     language_html_lang=lambda _:'en',language_text_direction=lambda _:'ltr',
     language_label=lambda _:'English',language_locale=lambda _:'en-US',
@@ -63,7 +56,7 @@ BASE = dict(url_for=route,session={'is_admin':False},posts=[],csrf_token=lambda:
     feed_url='/feed.xml',sitemap_url='/sitemap.xml',favicon_svg_url='/favicon.svg',manifest_url='/site.webmanifest',
     home_schema=Markup('{}'),home_blog_schema=Markup('{}'),blog_schema=Markup('{}'),
     og_image_url='https://ride.qroadscan.com/favicon.svg',og_image_alt='QRoadScan',og_locale='en_US',
-    seo_description='Road-scene assessments from supplied observations, with weather radar and saved reports.',
+    seo_description='Plan routes, compare proposed turns and assess road scenes from supplied observations. Includes weather radar, saved reports and GPS guidance.',
     seo_keywords='road scanner, road observations, weather radar',blog_description='QRoadScan traffic safety and product updates.',
     seo_iso_datetime=lambda value:value,
 )
@@ -83,11 +76,12 @@ def fragment(html: str):
     return BeautifulSoup(html, 'html.parser')
 
 def account_navigation(active: str):
-    nav=fragment('''<nav class="sidebar account-navigation" aria-label="Account navigation"><div class="navbar-brand">QRS</div><a href="/home" aria-label="Home"><i class="fas fa-globe" aria-hidden="true"></i><span>Home</span></a><a href="/dashboard" data-nav="dashboard" aria-label="Dashboard"><i class="fas fa-home" aria-hidden="true"></i><span>Dashboard</span></a><a href="/settings/user" data-nav="settings" aria-label="User Settings"><i class="fas fa-user-cog" aria-hidden="true"></i><span>User Settings</span></a><form method="post" action="/auth/logout" class="qrs-logout-form" data-action="logout"><button type="submit" class="qrs-logout-button" aria-label="Logout"><i class="fas fa-sign-out-alt" aria-hidden="true"></i><span>Logout</span></button></form></nav>''').nav
-    nav.insert(-1,fragment('<a href="/aircraft" data-nav="aircraft" aria-label="Aircraft briefing"><i class="fas fa-plane" aria-hidden="true"></i><span>Aircraft briefing</span></a>').a)
+    nav=fragment((ROOT/'cloudflare/frontend/account-navigation.html').read_text()).nav
+    if active == 'dashboard':
+        nav.select_one('button').insert_before(fragment('<a href="/settings/user" id="creditBalance">Loading account…</a>').a)
     if active == 'admin':
         link=fragment('<a href="/admin" data-nav="admin" data-admin-nav="">Admin console</a>').a
-        nav.insert(-1,link)
+        nav.form.insert_before(link)
     nav.select_one('[data-nav="'+active+'"]').attrs.update({'class':'active','aria-current':'page'})
     return nav
 
@@ -98,6 +92,8 @@ def save(page: str, soup: BeautifulSoup, module: str | None = None, extra_css: s
     soup.head.append(soup.new_tag('link', rel='stylesheet', href='/pages/' + page + '.css'))
     soup.head.append(soup.new_tag('link', rel='stylesheet', href='/pages/shared.css'))
     terms_link=soup.new_tag('a',href='/terms',attrs={'class':'qrs-terms-link'});terms_link.string='Terms of Service';soup.body.append(terms_link)
+    if page=='dashboard':
+        soup.select_one('.planner-panel').append(terms_link)
     if page in ('dashboard','settings','admin','aircraft'):
         soup.select_one('.sidebar').replace_with(account_navigation(page))
         soup.head.append(soup.new_tag('link', rel='stylesheet', href='/pages/account-navigation.css'))
@@ -134,7 +130,7 @@ def save(page: str, soup: BeautifulSoup, module: str | None = None, extra_css: s
         button['aria-controls']=target[1:];button['aria-expanded']='false'
         button['aria-label']=button.get('aria-label','Toggle navigation')
         del button['data-toggle'];del button['data-target']
-    if toggles:
+    if toggles or soup.select_one('#accountLinks'):
         soup.body.append(soup.new_tag('script',type='module',src='/pages/nav-collapse.mjs'))
     if page in ('dashboard','aircraft'):
         soup.body.append(soup.new_tag('script',src='/leaflet.js',defer=True))
@@ -151,34 +147,35 @@ for font in (PUBLIC/'static/fonts').glob('*'):
     if font.suffix.lower() in ('.ttf','.otf','.woff','.woff2') and font.read_bytes().lstrip().lower().startswith((b'<!doctype',b'<html')):
         font.unlink()
 
-# The home layout, gradients, cards, typography and wheel renderer come from main.py.
+# Keep the Flask metadata and wheel implementation shared with the Worker.
+frontend = ROOT/'cloudflare/frontend'
+public_nav_css = (frontend/'public-navigation.css').read_text()
+def public_navigation(soup):
+    for style in soup.select('style, link[href="/static/css/roboto.css"], link[href="/static/css/orbitron.css"]'):
+        style.decompose()
+    brand=soup.select_one('nav .navbar-brand')
+    brand.string='QRoadScan'
+    brand.insert(0,soup.new_tag('img',src='/images/roadmark.svg',alt='',width=32,height=32))
+    for link in soup.select('nav .navbar-nav a[href="/home"]'):
+        link.parent.decompose()
+    soup.select_one('nav').attrs['aria-label']='Main navigation'
+    soup.select_one('nav .navbar-toggler')['aria-label']='Toggle navigation'
+
 home = parse('home')
-home.select_one('#hudNumber').string='--%'
-home.select_one('#hudLabel').string='GROK GUESS'
-home.select_one('#hudNote').string='Grok is composing context…'
-home.select_one('#confidencePill').string='Conf: --%'
-home.select_one('#btnRefresh').string='Refresh'
-home.select_one('#confidencePill').insert_after(fragment('<span id="homeModel" class="pill ml-2">Grok</span>'))
-home.select_one('#reasonsList').clear()
-home.select_one('#reasonsList').append(fragment('<li>Grok is composing the simulated scene…</li>'))
-home.select_one('#reasonsList').parent.append(fragment('<p class="meta mt-3">Grok guess mode is a simulation, not live sensing or a measured accident probability. Confidence describes model consistency, not verified accuracy. Every refresh calls Grok directly without a cached result.</p>'))
-save('home',home,'home.mjs',extra_css='''
-[hidden]{display:none!important}
-/* Keep the square inside its Bootstrap column, including narrow phones. */
-.hero .row > div, .wheel-wrap > div { min-width:0; }
-.wheel-panel { width:100%; min-width:0; min-height:0; aspect-ratio:1; }
-canvas#wheelCanvas { position:absolute; inset:0; width:100%; height:100%; }
-.hud-center .text-center { width:78%; }
-.hud-note { margin-inline:auto; font-size:clamp(.7rem, 1.2vw, .95rem); overflow-wrap:anywhere; }
-.hud-label { font-size:clamp(.6rem, 1vw, .8rem); }
-@media(max-width:575px) { .hud-number { font-size:2rem; } .wheel-hud { inset:8px; } }
-''')
+public_navigation(home)
+home.title.string='QRoadScan · Route planner and scene scanner'
+for meta in home.select('meta[property="og:title"],meta[name="twitter:title"]'):
+    meta['content']=home.title.string
+home.select_one('meta[name="twitter:description"]')['content']=BASE['seo_description']
+home.select_one('main').replace_with(fragment((frontend/'home.html').read_text()).main)
+home.select_one('.nebula').decompose()
+save('home',home,'home.mjs',extra_css=public_nav_css+(frontend/'home.css').read_text())
 source = template('home')
 script = next(node.get_text() for node in BeautifulSoup(source, "html.parser").find_all("script")
               if "const homeUi =" in node.get_text())
 script = ENV.from_string(script).render(home_text=HOME_TEXT)
 script = re.sub(r'\(async function themeSync\(\)\{[\s\S]*?\}\)\(\);','',script,count=1)
-script = script[:script.index('  const wheel = new RiskWheel')]
+script = script[script.index('  const $ ='):script.index('  const wheel = new RiskWheel')]
 (PAGES/'wheel-base.mjs').write_text('\n'.join(line.rstrip() for line in script.splitlines()).rstrip() + '\nexport {RiskWheel,breath,current};\n')
 
 for page in ('login','register'):
@@ -199,39 +196,18 @@ for page in ('login','register'):
         form_tag.select_one('[type=submit]').insert_before(consent)
         for element in soup.select('#rule-upper,#rule-lower,#rule-digit,#rule-special'):element.decompose()
         soup.select_one('#rule-len span:last-child').string='At least 12 characters'
-    save(page,soup,'auth.mjs')
-
-dashboard=parse('dashboard',username='Your account',reports=[],preferred_model='llama_local',preferred_language='en',
-    supported_languages={'en':{'name':'English','native':'English'}},grok_ready=False,llama_ready=True,csrf_token='')
-for element in dashboard.select('option[value=openai]'): element.decompose()
-dashboard.select_one('.hero-meta .status-pill')['id']='accountName'
-dashboard.select('.hero-meta .status-pill')[1]['id']='selectedModelName'
-credit=fragment('<span class="metric-pill" id="creditBalance">Loading credits…</span>').span
-dashboard.select_one('.hero-meta').append(credit)
-status=fragment('<p id="pageStatus" class="status-message" role="status" aria-live="polite"></p>').p
-dashboard.select_one('.dashboard-shell').insert(1,status)
-for name,low,high in [('latitude',-90,90),('longitude',-180,180)]:
-    field=dashboard.select_one('#'+name);field['type']='number';field['min']=str(low);field['max']=str(high);field['step']='any'
-map_tag=fragment('<div id="locationMap" class="qrs-location-map" aria-label="Choose a location"></div>').div
-dashboard.select_one('#grabCoordinatesForm .field-grid').insert_after(map_tag)
-dashboard.head.append(dashboard.new_tag('link',rel='stylesheet',href='/leaflet.css'))
-dashboard.body.append(dashboard.new_tag('script',src='/leaflet.js',defer=True))
-step2=dashboard.select_one('#step2')
-step2.select_one('.section-head p').string='Confirm the selected location and add street context from your own observations.'
-step2.select_one('.street-label').string='Selected coordinates'
-step2.select_one('#streetName').string='Waiting for coordinates…'
-step2.select_one('.street-card').insert_after(fragment('<div class="form-group mt-3"><label for="streetContext">Nearby street or route context (optional)</label><input id="streetContext" class="form-control" maxlength="256" placeholder="Street or nearby landmark"></div>'))
-details=fragment('''<div class="field-grid"><div class="form-group"><label for="weather">Weather observations</label><input id="weather" class="form-control" maxlength="96" placeholder="Rain, fog, clear…"></div><div class="form-group"><label for="traffic">Traffic observations</label><input id="traffic" class="form-control" maxlength="96" placeholder="Slow, heavy, light…"></div><div class="form-group"><label for="road_type">Road type</label><input id="road_type" class="form-control" maxlength="96" placeholder="City street, highway, unpaved…"></div><div class="form-group"><label for="obstacles">Obstacles</label><textarea id="obstacles" class="form-control" maxlength="512" placeholder="Describe observed hazards"></textarea></div></div><div class="form-group"><label for="sensor_notes">Sensor notes</label><textarea id="sensor_notes" class="form-control" maxlength="1000" placeholder="Additional observations and their source"></textarea></div><p class="status-message">Experimental assessment from supplied observations. Follow physical signs, signals, and actual road conditions.</p>''')
-dashboard.select_one('#runScanForm .action-row').insert_before(details)
-dashboard.select_one('#reportsSection .empty-state')['id']='emptyReports'
-dashboard.select_one('#reportsSection').append(fragment('<div id="reportTable" class="table-wrap" hidden><table class="table table-dark table-hover"><thead><tr><th>Date</th><th class="text-right">Actions</th></tr></thead><tbody id="reportRows"></tbody></table></div>'))
-dashboard.select_one('.modal-header').insert(0,fragment('<h2 class="h5" id="reportModalLabel">Scan report</h2>'))
-for link in dashboard.select('a[href="/dashboard#locationMap"]'): link.clear(); link.append('Map & radar')
-dashboard.select_one('#locationMap').insert_after(fragment('<div class="radar-controls"><label><input id="radarToggle" type="checkbox" checked> Show RainViewer radar</label><div id="radarTimeline"><label for="radarFrame">RainViewer precipitation frame</label><input id="radarFrame" type="range" min="0" max="0" value="0"><p id="radarStatus" role="status" aria-live="polite"></p></div><p class="small text-muted mb-0">Radar from RainViewer. Coverage varies; precipitation imagery does not measure road hazards.</p></div>'))
-save('dashboard',dashboard,'dashboard.mjs','\n.radar-controls{padding:12px 0}.radar-controls input[type=range]{width:100%}.radar-controls label{display:block}\n.qrs-location-map{height:320px;border-radius:14px;margin:16px 0;border:1px solid var(--line)}\n[hidden]{display:none!important}\n')
+    public_navigation(soup)
+    soup.select_one('.brand').string='QRoadScan'
+    heading=soup.select_one('h3')
+    heading.name='h1'
+    heading.string='Log in to your account' if page=='login' else 'Create your account'
+    save(page,soup,'auth.mjs',extra_css=public_nav_css+(frontend/'auth.css').read_text())
 
 # Single-page visual route workspace; account navigation remains shared.
 planner=BeautifulSoup((ROOT/'cloudflare/frontend/planner.html').read_text(),'html.parser')
+for placeholder in planner.select('[data-icon]'):
+    name=placeholder['data-icon']
+    placeholder.replace_with(fragment(f'<svg class="icon" aria-hidden="true"><use href="/images/tools.svg#{name}"></use></svg>').svg)
 (PAGES/'quick-start.css').write_text((ROOT/'cloudflare/frontend/quick-start.css').read_text())
 planner.head.append(planner.new_tag('link',rel='stylesheet',href='/pages/quick-start.css'))
 save('dashboard',planner,'planner.mjs')

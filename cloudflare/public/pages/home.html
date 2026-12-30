@@ -4,9 +4,9 @@
 <html data-page="home" dir="ltr" lang="en">
 <head>
 <meta charset="utf-8"/>
-<title>QRoadScan.com | Live Traffic Risk Map, Road Hazard Alerts &amp; Safer Driving</title>
+<title>QRoadScan · Route planner and scene scanner</title>
 <meta content="width=device-width, initial-scale=1" name="viewport"/>
-<meta content="Road-scene assessments from supplied observations, with weather radar and saved reports." name="description"/>
+<meta content="Plan routes, compare proposed turns and assess road scenes from supplied observations. Includes weather radar, saved reports and GPS guidance." name="description"/>
 <meta content="road scanner, road observations, weather radar" name="keywords"/>
 <meta content="QRoadScan.com" name="author"/>
 <meta content="QRoadScan.com" name="application-name"/>
@@ -22,8 +22,8 @@
 <link href="/favicon.svg" rel="icon" sizes="any"/>
 <meta content="website" property="og:type"/>
 <meta content="QRoadScan.com" property="og:site_name"/>
-<meta content="QRoadScan.com | Live Traffic Risk &amp; Road Hazard Intelligence" property="og:title"/>
-<meta content="Road-scene assessments from supplied observations, with weather radar and saved reports." property="og:description"/>
+<meta content="QRoadScan · Route planner and scene scanner" property="og:title"/>
+<meta content="Plan routes, compare proposed turns and assess road scenes from supplied observations. Includes weather radar, saved reports and GPS guidance." property="og:description"/>
 <meta content="https://ride.qroadscan.com/home" property="og:url"/>
 <meta content="en_US" property="og:locale"/>
 <meta content="https://ride.qroadscan.com/favicon.svg" property="og:image"/>
@@ -33,132 +33,84 @@
 <meta content="64" property="og:image:height"/>
 <meta content="QRoadScan" property="og:image:alt"/>
 <meta content="summary_large_image" name="twitter:card"/>
-<meta content="QRoadScan.com | Live Traffic Risk &amp; Road Hazard Intelligence" name="twitter:title"/>
-<meta content="See risk instantly with the QRoadScan Colorwheel. Safer decisions, calmer driving." name="twitter:description"/>
+<meta content="QRoadScan · Route planner and scene scanner" name="twitter:title"/>
+<meta content="Plan routes, compare proposed turns and assess road scenes from supplied observations. Includes weather radar, saved reports and GPS guidance." name="twitter:description"/>
 <meta content="https://ride.qroadscan.com/favicon.svg" name="twitter:image"/>
 <meta content="QRoadScan" name="twitter:image:alt"/>
-<link crossorigin="anonymous" href="/static/css/roboto.css" integrity="sha384-oU1UczyCwpOCB4GNNCNhS01dWbh64NSqu5KbkfURH3HLpdrIDo9xDeEDGBG4I8ot" rel="stylesheet"/>
-<link crossorigin="anonymous" href="/static/css/orbitron.css" integrity="sha384-QCV5LJg7LSEQTmGbdR4fec1ZBSF9/mX1SCpE/03yXtEz9z3jPPmlANT2A+PbCGLu" rel="stylesheet"/>
 <link crossorigin="anonymous" href="/static/css/bootstrap.min.css" integrity="sha384-JcKb8q3iqJ61gNV9KGb8thSsNjpSL0n8PARn9HuZOnIxN0hoP+VmmDGMN5t9UJ0Z" rel="stylesheet"/>
-<link crossorigin="anonymous" href="/pages/home.css" integrity="sha384-D7IIsCbWSPB5uOD58IwJti+HKp6kx/NYyGdJoB991F62UA7tXcGDr/FSXYQEKQy7" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/shared.css" integrity="sha384-cuBIoilm5/2U4pKjSuEDtV41ktrd6PvY8TxN1IsrD0dlcD7wXOLXF9g5pY3zMai4" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/common.mjs" integrity="sha384-bXwQG+0/Ar72/86enekgVaEtBz6JYNAy1RPPxt2C7LlMVgZzV9BCVzxC+qd4julo" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/home.mjs" integrity="sha384-TFVJTMfStaYYMvglwaP1ayC0NgTsua8+fEGbH+6sbUdWy2sZneGNRinBnumkUs2i" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/nav-collapse.mjs" integrity="sha384-NXPEHSQmx/+Ir0yydNks9Nqf3Yb3HXkQugh8X0YfXj3s+uKP8mkCKIolVyJxUXuB" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/navigation.mjs" integrity="sha384-q/aTnzz0DOXjdAltGTr+eKshA5SM/NPs6nTrnQjezeew9cbsjHpRi69+eG7IhHnp" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/wheel-base.mjs" integrity="sha384-GG9gsALicplcW8tn4N1BCHK+bMLd+lMdQU+9XikCc26OASOVq+brDZOAuLx0wx2p" rel="modulepreload"/></head>
+<link crossorigin="anonymous" href="/pages/home.css" integrity="sha384-zs4YFGVd6Yfay9QDJDThqTZF3Kj5SzQU32cVnYAiVgEpopYdDjpmGajAuwnXOwhL" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/shared.css" integrity="sha384-cuBIoilm5/2U4pKjSuEDtV41ktrd6PvY8TxN1IsrD0dlcD7wXOLXF9g5pY3zMai4" rel="stylesheet"/><link crossorigin="anonymous" href="/pages/common.mjs" integrity="sha384-NGiesPGsQjZapwSfAljxKV9EjEKSkJo4p0+AsPkW9EJ80QrvGD8IfIPb+AF69Qp3" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/home.mjs" integrity="sha384-pIlmWdnZcZxiD5mIjsiS8mChWJZxSwayoqLuO/WJ9dMOz3DGUZqFuPGVcrIMGp5v" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/nav-collapse.mjs" integrity="sha384-1H3X2wZdnfa+QXl+ehC4INGc/GEm/VbWcC1hJiFrX7XyB0gOm9JcNZYRIQx/ktcY" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/navigation.mjs" integrity="sha384-q/aTnzz0DOXjdAltGTr+eKshA5SM/NPs6nTrnQjezeew9cbsjHpRi69+eG7IhHnp" rel="modulepreload"/><link crossorigin="anonymous" href="/pages/wheel-base.mjs" integrity="sha384-nkkj5su96hs2SzLetMMKP9rkpAJGSKMw/3uPmT2WhgelVxJVRbNw7RKE8i9vmWq7" rel="modulepreload"/></head>
 <body>
-<div aria-hidden="true" class="nebula"></div>
-<nav class="navbar navbar-expand-lg navbar-dark">
-<a class="navbar-brand" href="/home">QRoadScan.com</a>
+<nav aria-label="Main navigation" class="navbar navbar-expand-lg navbar-dark">
+<a class="navbar-brand" href="/home"><img alt="" height="32" src="/images/roadmark.svg" width="32"/>QRoadScan</a>
 <button aria-controls="nav" aria-expanded="false" aria-label="Toggle navigation" class="navbar-toggler" type="button"><span class="navbar-toggler-icon"></span></button>
 <div class="collapse navbar-collapse justify-content-end" id="nav">
 <ul class="navbar-nav">
-<li class="nav-item"><a class="nav-link" href="/docs">Docs</a></li><li class="nav-item"><a class="nav-link" href="/home">Home</a></li>
+<li class="nav-item"><a class="nav-link" href="/docs">Docs</a></li>
 <li class="nav-item"><a class="nav-link" href="/blog">Blog</a></li>
 <li class="nav-item"><a class="nav-link" href="/login">Login</a></li>
 <li class="nav-item"><a class="nav-link" href="/register">Register</a></li>
 </ul>
 </div>
 </nav>
-<main class="container py-5">
-<section class="hero p-4 p-md-5 mb-4">
-<div class="row align-items-center">
-<div class="col-lg-7">
-<div class="kicker">Road intelligence and safety awareness.</div>
-<h1 class="hero-title display-5 mt-2">Using intelligence to drive safer</h1>
-<p class="lead-soft mt-3">Our advance algorithms designed for real world road safety are designed to help drivers in many conditons. Sign up, scan routes, and join the intelligent driver revolution.</p>
-<div class="d-flex flex-wrap align-items-center mt-3" style="gap:.6rem">
-<a class="btn cta" href="/dashboard">Open Dashboard</a>
-<a class="btn btn-outline-light" href="/blog">Read the Blog</a>
-<span class="pill">Accent tone: B2</span>
-<span class="pill">Grok guess mode</span>
-<span class="pill">Perceptual color ramp</span>
+<main class="home-main">
+<section aria-labelledby="homeTitle" class="intro">
+<div class="intro-copy">
+<h1 id="homeTitle">Plan the route.<br/><span>Read the road.</span></h1>
+<p class="lead-copy">Compare routes, inspect entrances and see what could affect each turn. Bring your own observations or start with two points on the map.</p>
+<div class="home-actions">
+<a class="home-primary" href="/dashboard">Open planner <svg aria-hidden="true"><use href="/images/tools.svg#arrow"></use></svg></a>
+<a class="home-secondary" href="/demo/delivery">Try a route demo</a>
 </div>
+<p class="home-note">Routes are proposals. Always check road signs and current conditions.</p>
 </div>
-<div class="col-lg-5 mt-4 mt-lg-0">
+<div class="instrument">
+<div class="instrument-label">Simulated scene</div>
 <div class="wheel-panel" id="wheelPanel">
-<div class="wheel-hud">
-<canvas id="wheelCanvas"></canvas>
-<div aria-hidden="true" class="wheel-halo"><div class="halo"></div></div>
+<canvas aria-hidden="true" id="wheelCanvas"></canvas>
 <div class="hud-center">
-<div class="hud-ring"></div>
-<div class="text-center">
-<div class="hud-number" id="hudNumber">--%</div>
-<div class="hud-label" id="hudLabel">GROK GUESS</div>
-<div class="hud-note" id="hudNote">Grok is composing context…</div>
+<span id="hudNumber">--%</span>
+<strong id="hudLabel">Loading</strong>
 </div>
 </div>
-</div>
-</div>
-<p class="meta mt-2">Tip: if your OS has Reduce Motion enabled, animations automatically soften.</p>
+<div class="instrument-controls">
+<button id="btnRefresh" type="button"><svg aria-hidden="true"><use href="/images/tools.svg#history"></use></svg>New scene</button>
+<button aria-pressed="true" id="btnAuto" type="button">Auto: On</button>
 </div>
 </div>
 </section>
-<section class="card-g p-4 p-md-5 mb-4">
-<div class="wheel-wrap">
+<section aria-labelledby="readingTitle" class="reading">
 <div>
-<h2 class="mb-2">How QRoadScan turns road signals into driving intelligence</h2>
-<p class="meta">The colorwheel uses Grok guess mode with the original prompt, color mapping, confidence display and breathing animation. Each refresh creates a new simulated reading; no login or location permission is needed.</p>
-<div class="d-flex flex-wrap align-items-center mt-3" style="gap:.7rem">
-<button class="btn btn-sm btn-outline-light" id="btnRefresh">Refresh</button>
-<button aria-pressed="true" class="btn btn-sm btn-outline-light" id="btnAuto">Auto: On</button>
-<button aria-pressed="false" class="btn btn-sm btn-outline-light" id="btnDebug">Debug: Off</button>
-<a class="btn btn-sm btn-light" href="/register">Create Account</a>
-</div>
-<div class="mt-4">
-<div class="kicker">Intelligence drivers can act on</div>
-<ul class="list-clean mt-2">
-<li>Road risk signals translated into fast, readable guidance.</li><li>Route scans built for real-world road safety decisions.</li><li>AI-assisted alerts that explain what changed and why it matters.</li><li>Colorwheel feedback that keeps urgency visible without adding noise.</li><li>Dashboard intelligence for drivers who want safer, clearer trips.</li>
-</ul>
-</div>
+<p class="eyebrow" id="readingTitle">About this simulation</p>
+<h2 id="hudNote" role="status">Generating a sample road scene…</h2>
+<p>Auto refresh generates a fictional scene once a minute while this page is visible. The score estimates caution for that scene. It cannot predict accidents or measure local conditions.</p>
 </div>
 <div>
-<div class="card-g p-3">
-<div class="d-flex justify-content-between align-items-center">
-<strong>Why this reading</strong>
-<span class="pill" id="confidencePill" title="Model confidence">Conf: --%</span><span class="pill ml-2" id="homeModel">Grok</span>
+<ul id="reasonsList"></ul>
+<div class="reading-meta">
+<span hidden="" id="confidencePill" title="Model consistency, not verified accuracy">Confidence —</span>
+<span id="homeModel"></span>
+<button aria-controls="debugBox" aria-expanded="false" id="btnDebug" type="button">Show data</button>
 </div>
-<ul class="list-clean mt-2" id="reasonsList"><li>Grok is composing the simulated scene…</li></ul>
-<div class="debug mt-3" id="debugBox" style="display:none">debug</div>
-<p class="meta mt-3">Grok guess mode is a simulation, not live sensing or a measured accident probability. Confidence describes model consistency, not verified accuracy. Every refresh calls Grok directly without a cached result.</p></div>
-</div>
+<pre hidden="" id="debugBox"></pre>
 </div>
 </section>
-<section class="card-g p-4 p-md-5 mb-4">
-<div class="row g-4">
-<div class="col-md-4">
-<h3 class="h5">Readable risk intelligence</h3>
-<p class="meta">The colorwheel compresses route complexity into a calm visual signal drivers can understand quickly.</p>
-</div>
-<div class="col-md-4">
-<h3 class="h5">Road-aware guidance</h3>
-<p class="meta">Each scan is built to surface practical conditions, possible hazards, and driver-ready next steps.</p>
-</div>
-<div class="col-md-4">
-<h3 class="h5">Built for the dashboard</h3>
-<p class="meta">Sign in to save scans, compare reports, and keep your preferred AI language across the experience.</p>
-</div>
-</div>
-</section>
-<section class="card-g p-4 p-md-5">
-<div class="d-flex justify-content-between align-items-end flex-wrap" style="gap:10px">
-<div>
-<div class="kicker">Latest from the QRoadScan Blog</div>
-<h2 class="mb-1">Traffic safety, hazard research, and product updates</h2>
-<p class="meta mb-0">Short reads about road intelligence, safer routes, and what is new on QRoadScan.com.</p>
-</div>
-<a class="btn btn-outline-light" href="/blog">View all posts</a>
-</div>
-<div class="blog-grid mt-4">
-<div class="blog-card">
-<a href="/blog">Visit the blog</a>
-<p class="meta mt-2 mb-0">Fresh posts are publishing soon. Tap in for road safety tips and QRoadScan updates.</p>
-</div>
-<div class="blog-card">
-<a href="/register">Create your account</a>
-<p class="meta mt-2 mb-0">Unlock the dashboard experience for deeper driving intelligence and personalized tools.</p>
-</div>
-<div class="blog-card">
-<a href="/home">Explore the live colorwheel</a>
-<p class="meta mt-2 mb-0">Explore the colorwheel design, then open your dashboard for an assessment from supplied observations.</p>
-</div>
-</div>
+<section aria-label="Explore QRoadScan" class="home-tools">
+<a href="/dashboard#scene">
+<svg aria-hidden="true"><use href="/images/tools.svg#scan"></use></svg>
+<h2>Scan a scene</h2>
+<p>Describe traffic, weather and obstacles for an assessment based on your observations.</p>
+</a>
+<a href="/demo/truck">
+<svg aria-hidden="true"><use href="/images/tools.svg#drive"></use></svg>
+<h2>Review truck turns</h2>
+<p>See how a vehicle profile changes the questions to ask about turns and clearance.</p>
+</a>
+<a href="/demo/aircraft">
+<svg aria-hidden="true"><use href="/images/tools.svg#aircraft"></use></svg>
+<h2>Explore a flight briefing</h2>
+<p>Review a sample weather and fuel scenario for preflight planning.</p>
+</a>
 </section>
 </main>
-<a class="qrs-terms-link" href="/terms">Terms of Service</a><script crossorigin="anonymous" integrity="sha384-NXPEHSQmx/+Ir0yydNks9Nqf3Yb3HXkQugh8X0YfXj3s+uKP8mkCKIolVyJxUXuB" src="/pages/nav-collapse.mjs" type="module"></script><script crossorigin="anonymous" integrity="sha384-TFVJTMfStaYYMvglwaP1ayC0NgTsua8+fEGbH+6sbUdWy2sZneGNRinBnumkUs2i" src="/pages/home.mjs" type="module"></script></body>
+<a class="qrs-terms-link" href="/terms">Terms of Service</a><script crossorigin="anonymous" integrity="sha384-1H3X2wZdnfa+QXl+ehC4INGc/GEm/VbWcC1hJiFrX7XyB0gOm9JcNZYRIQx/ktcY" src="/pages/nav-collapse.mjs" type="module"></script><script crossorigin="anonymous" integrity="sha384-pIlmWdnZcZxiD5mIjsiS8mChWJZxSwayoqLuO/WJ9dMOz3DGUZqFuPGVcrIMGp5v" src="/pages/home.mjs" type="module"></script></body>
 </html>
