@@ -39,9 +39,9 @@ export function sceneFields({onEdit,notify}) {
       button.title = conflict ? 'Edit the Traffic field to change its value' : '';
     }
   }
-  function write(fields) {
+  function write(fields,undo = null) {
     for (const name of observationFields) byId(name).value = fields[name] ?? '';
-    previous = null;
+    previous = undo;
     refresh();
   }
   host.addEventListener('input',event => {
@@ -72,5 +72,5 @@ export function sceneFields({onEdit,notify}) {
     onEdit();
   };
   refresh();
-  return {read,write};
+  return {read,write,get undo(){return previous;}};
 }

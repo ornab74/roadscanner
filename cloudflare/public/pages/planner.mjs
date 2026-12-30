@@ -9,7 +9,11 @@ import {attachRadar} from './map-radar.mjs';
 import {plannerMap,readContextImage,fitView} from './planner-map.mjs';
 import {plannerReview} from './planner-review.mjs';
 import {sceneFields} from './scene-fields.mjs';
-import {parseCoordinates,scenePayload,notesForRequest,observationFields,hasObservation} from './planner-data.mjs';
+import {parseCoordinates,scenePayload,notesForRequest,routeNotesText,hasObservation} from './planner-data.mjs';
+import {blankDraft,hasDraft,reportDraft} from './planner-drafts.mjs';
+import {reportHistory} from './planner-history.mjs';
+import {attachmentGallery,captureOutdated} from './planner-images.mjs';
+import {plannerUnits} from './planner-units.mjs';
 
 bindLogout();
 const panel = document.querySelector('.planner-panel');
@@ -19,14 +23,25 @@ const end = {key:'destination', field:byId('endPlace'), results:byId('endResults
 const endpoints = [start,end];
 const tabs = ['route','scene','reports'];
 let map, basemap, review, gps, comparison, alternatives;
+const units = plannerUnits(() => {
+  basemap?.refreshUnits();
+  review?.refreshUnits();
+  comparison?.refreshUnits();
+  gps?.refreshUnits();
+});
 let mode = 'route', ready = false, balance = 0, free = null, config = {}, vehicles = [];
 let pick = null, task = '', pending = null, stopRequested = false, locating = false;
-let history = [], historyGeneration = 0, historyLimit = 20, images = [], locationGeneration = 0;
+let locationGeneration = 0;
+const formFields = ['routeNotes','travelMode','routeObjective','routeVehicle','sceneModel','sceneVehicle'];
+const drafts = {}, undo = {};
+let defaults, savedReport = null, resumeMode = 'route';
+const inHistory = () => !byId('historyPanel').hidden;
 const locked = () => !ready || !!task || !!pending;
 const isScene = () => mode === 'scene';
 const selectedVehicle = () => !isScene() && byId('travelMode').value === 'driving' ?
   vehicles.find(v => v.id === byId('routeVehicle').value) : null;
 const read = path => api(path,{signal:AbortSignal.timeout(15000)});
+const reports = reportHistory({read,open:openHistory});
 const post = (path,body,key) => api(path,{
   method:'POST',body:JSON.stringify(body),headers:key ? {'Idempotency-Key':key} : {},
   signal:AbortSignal.timeout(key ? 210000 : path.endsWith('/atlas') ? 90000 : 20000)
@@ -55,11 +70,19 @@ byId('toggleMap').onclick = () => showMap(main.classList.contains('editor-expand
 function setPick(ep) {
   pick = ep;
   for (const point of endpoints) point.pin.setAttribute('aria-pressed',String(ep === point));
-  byId('pickHint').hidden = !ep;
+  byId('pickHint').hidden = byId('pickTarget').hidden = !ep;
   if (ep) {
     showMap();
-    byId('pickText').textContent = 'Tap the map to set '+(ep === start ? 'A' : 'B')+'.';
+    const letter = ep === start ? 'A' : 'B';
+    byId('pickText').textContent = 'Tap the map or move it under the target.';
+    byId('pickTarget').classList.toggle('end',ep === end);
+    byId('setCenter').textContent = 'Set '+letter+' here';
+    byId('setCenter').setAttribute('aria-label','Set '+letter+' here at the map center');
     basemap.layers(false);
+    map.getContainer().setAttribute('aria-describedby','pickText');
+    map.getContainer().focus({preventScroll:true});
+  } else {
+    byId('locationMap').removeAttribute('aria-describedby');
   }
   if (map) map.getContainer().style.cursor = ep ? 'crosshair' : '';
 }
@@ -72,10 +95,8 @@ function updateControls() {
   byId('routeVehicle').disabled = !driving;
   byId('routeObjective').querySelector('option[value=fuel]').disabled = !driving;
   byId('swapPoints').disabled = !start.field.value && !end.field.value;
-  byId('clearImages').hidden = !images.length;
-  byId('contextImages').disabled = byId('captureEndpoint').disabled = images.length >= 2;
   for (const ep of endpoints) if (ep.marker?.dragging) {
-    if (busy || isPlannerFullscreen()) ep.marker.dragging.disable();
+    if (busy || isPlannerFullscreen() || savedReport || inHistory()) ep.marker.dragging.disable();
     else ep.marker.dragging.enable();
   }
   if (busy) setPick(null);
@@ -84,6 +105,9 @@ function updateControls() {
   byId('showGuidance').disabled = busy;
   byId('refreshReports').disabled = busy;
   byId('savedReports').inert = busy;
+  for (const id of ['resumeWorkspace','backToReports','newDraft','restoreDraft','forgetDraft']) byId(id).disabled = busy;
+  byId('backToReports').hidden = !savedReport;
+  updateDraftControls();
   byId('toggleMap').disabled = byId('fullscreen').disabled = busy;
   byId('fitRoute').disabled = busy || !endpoints.some(ep=>ep.field.value.trim());
   byId('fitRoute').hidden = isPlannerFullscreen() && !start.point && !end.point;
@@ -141,11 +165,12 @@ function activeTab(tab, sync = true) {
   if (sync && location.hash !== hash) window.history.replaceState(null,'',location.pathname+location.search+hash);
 }
 function showReview(focus = true) {
-  if (isPlannerFullscreen() || pending) return;
+  if (isPlannerFullscreen() || pending || inHistory()) return;
   activeTab(mode);
   showMap();
   byId('editor').hidden = byId('historyPanel').hidden = byId('reopenReview').hidden = true;
   byId('review').hidden = false;
+  updateDraftControls();
   if (focus) {
     panel.scrollTop = 0;
     byId('reviewHeading').focus({preventScroll:true});
@@ -155,6 +180,7 @@ function showEditor() {
   byId('review').hidden = byId('historyPanel').hidden = true;
   byId('editor').hidden = false;
   byId('reopenReview').hidden = !review?.current;
+  updateDraftControls();
   panel.scrollTop = 0;
 }
 function clearReview() {
@@ -165,37 +191,33 @@ function clearReview() {
   gps.setRoute(null);
   byId('reopenReview').hidden = true;
   if (!byId('review').hidden) showEditor();
+  updateDraftControls();
 }
-function showTab(tab, sync = true) {
-  if (locked()) return;
-  cancelLookups();
-  status();
-  setPick(null);
-  if (tab === 'reports') {
-    byId('historyPanel').hidden = false;
-    byId('editor').hidden = byId('review').hidden = byId('reopenReview').hidden = true;
-    panel.scrollTop = 0;
-  } else {
-    if (tab !== mode) {
-      clearReview();
-      mode = tab;
-      vehiclePreview();
-    }
-    byId('editorTitle').textContent = isScene() ? 'Scan a scene' : 'Plan a route';
-    byId('startLabel').textContent = isScene() ? 'Observation point' : 'Start';
-    byId('sceneForm').hidden = !isScene();
-    byId('analyzeRoute').setAttribute('aria-describedby','allowance '+(isScene()?'sceneDisclosure':'routeDisclosure'));
-    for (const id of ['routeForm','routeDisclosure','planInfo','endpointTip']) byId(id).hidden = isScene();
-    byId('analyzeRoute').querySelector('use').setAttribute('href','/images/tools.svg#'+(isScene()?'scan':'route'));
-    showEditor();
-  }
+function setMode(tab,sync = true) {
+  mode = tab;
+  byId('editorTitle').textContent = isScene() ? 'Scan a scene' : 'Plan a route';
+  byId('startLabel').textContent = isScene() ? 'Observation point' : 'Start';
+  byId('sceneForm').hidden = !isScene();
+  byId('analyzeRoute').setAttribute('aria-describedby','allowance '+(isScene()?'sceneDisclosure':'routeDisclosure'));
+  for (const id of ['routeForm','routeDisclosure','planInfo','endpointTip']) byId(id).hidden = isScene();
+  byId('analyzeRoute').querySelector('use').setAttribute('href','/images/tools.svg#'+(isScene()?'scan':'route'));
   activeTab(tab,sync);
-  updateControls();
 }
 for (const tab of tabs) byId(tab+'Tab').onclick = () => showTab(tab);
 const selectedTab = () => ['#scene','#reports'].includes(location.hash) ? location.hash.slice(1) : 'route';
 window.addEventListener('hashchange',() => {if (ready && !locked() && !isPlannerFullscreen()) showTab(selectedTab());});
-byId('closeAnalysis').onclick = () => {status(); showEditor(); start.field.focus({preventScroll:true});};
+byId('closeAnalysis').onclick = () => {
+  if (savedReport) {
+    rememberPrevious(drafts[mode],'Editing a saved copy.');
+    drafts[mode] = null;
+    savedReport = null;
+    byId('closeAnalysis').lastChild.textContent = isScene() ? 'Edit scene' : 'Edit journey';
+  }
+  status();
+  showEditor();
+  updateControls();
+  start.field.focus({preventScroll:true});
+};
 byId('reopenReview').onclick = () => showReview();
 function icon(ep) {
   if (ep === start && selectedVehicle()) return vehicleMapIcon(selectedVehicle(),0,'A');
@@ -213,7 +235,7 @@ function vehiclePreview() {
   byId('routeVehiclePreviewGuidance').hidden = !vehicle;
   if (vehicle) host.append(vehicleMarkerElement(vehicle),document.createTextNode(vehicle.name+' · start pin, not a GPS fix'));
   else if (walking) host.textContent = 'Walking routes do not use garage vehicles.';
-  optionsSummary();
+  updateDraftControls();
   gps?.setVehicle(vehicle);
   start.marker?.setIcon(icon(start));
 }
@@ -293,8 +315,26 @@ function placePicked(latlng) {
   setPoint(ep,{latitude:point.lat,longitude:point.lng});
   setPick(null);
   status();
+  ep.pin.focus({preventScroll:true});
   return true;
 }
+function pickCenter() {
+  if (!pick || locked()) return;
+  map.stop();
+  placePicked(map.getCenter());
+}
+function cancelPick() {
+  const ep = pick;
+  setPick(null);
+  ep?.pin.focus({preventScroll:true});
+}
+byId('setCenter').onclick = pickCenter;
+byId('locationMap').addEventListener('keydown',event => {
+  if (pick && event.target === byId('locationMap') && event.key === 'Enter') {
+    event.preventDefault();
+    pickCenter();
+  }
+});
 for (const ep of endpoints) {
   ep.generation = 0;
   ep.field.addEventListener('input',() => {
@@ -305,8 +345,24 @@ for (const ep of endpoints) {
     updateControls();
   });
   ep.field.addEventListener('keydown',event => {
+    if (event.key === 'ArrowDown' && ep.results.firstElementChild) {
+      event.preventDefault();
+      ep.results.firstElementChild.focus();
+    }
     if (event.key === 'Enter') {event.preventDefault();ep.button.click();}
     if (event.key === 'Escape') {ep.results.replaceChildren();ep.generation++;ep.button.disabled=false;status();}
+  });
+  ep.results.addEventListener('keydown',event => {
+    const option = event.target;
+    if (event.key === 'Escape') {
+      ep.results.replaceChildren();
+      ep.field.focus();
+    } else if (event.key === 'ArrowDown') {
+      (option.nextElementSibling ?? ep.results.firstElementChild).focus();
+    } else if (event.key === 'ArrowUp') {
+      (option.previousElementSibling ?? ep.field).focus();
+    } else return;
+    event.preventDefault();
   });
   ep.pin.onclick = () => {cancelLookups();status();setPick(pick === ep ? null : ep);};
   ep.button.onclick = async () => {
@@ -346,7 +402,7 @@ for (const ep of endpoints) {
     }
   };
 }
-byId('cancelPick').onclick = () => setPick(null);
+byId('cancelPick').onclick = cancelPick;
 byId('swapPoints').onclick = () => {
   const [a,b] = endpoints.map(ep => ({point:ep.point,label:ep.field.value,context:ep.context}));
   clearReview();
@@ -385,7 +441,7 @@ byId('useLocation').onclick = () => {
     if (ticket !== locationGeneration || locked()) return;
     if (!Number.isFinite(coords.latitude) || !Number.isFinite(coords.longitude) || Math.abs(coords.latitude)>85 || Math.abs(coords.longitude)>180) {unavailable();return;}
     choose(start,{latitude:coords.latitude,longitude:coords.longitude});
-    const accuracy = Number.isFinite(coords.accuracy) ? 'Location accuracy ±'+Math.round(coords.accuracy)+' m. ' : '';
+    const accuracy = Number.isFinite(coords.accuracy) ? 'Location accuracy ±'+units.accuracy(coords.accuracy)+'. ' : '';
     status(accuracy+'Check pin A before scanning.');
   },unavailable,{enableHighAccuracy:true,timeout:12000,maximumAge:0});
 };
@@ -409,28 +465,26 @@ byId('travelMode').onchange = () => {
 };
 byId('routeVehicle').onchange = () => {clearReview();vehiclePreview();status();};
 byId('routeObjective').onchange = () => {clearReview();status();};
-byId('routeNotes').oninput = () => {clearReview();optionsSummary();};
-const observations = sceneFields({onEdit:() => {clearReview();status();},notify:status});
+byId('routeNotes').oninput = () => {clearReview();updateDraftControls();};
+const observations = sceneFields({onEdit:() => {clearReview();status();updateDraftControls();},notify:status});
 
-function previews() {
-  byId('imagePreviews').replaceChildren(...images.map(({image},index) => {
-    const img = new Image();
-    img.src = image;
-    img.alt = 'Endpoint image '+(index+1);
-    return img;
-  }));
-  byId('imageCount').textContent = images.length+' / 2';
-  updateControls();
-}
-byId('clearImages').onclick = () => {images=[];previews();clearReview();status();};
+const gallery = attachmentGallery({
+  onEdit() {clearReview();updateControls();status();},
+  locate(view) {
+    showMap();
+    setPick(null);
+    basemap.layer(view.style);
+    map.setView(view.center,view.zoom,{animate:false});
+    status('Showing the capture location with your current pins.');
+  }
+});
 byId('captureEndpoint').onclick = async () => {
-  if (locked() || images.length >= 2) return;
+  if (locked() || gallery.items.length >= 2) return;
   begin('capture','Capturing the visible map…');
   try {
     const frame = await basemap.capture(start.point,end.point);
-    images.push({image:frame.image,caption:'Captured endpoint map bounds '+JSON.stringify(frame.bounds)});
-    clearReview();
-    previews();
+    const view = {center:map.getCenter(),zoom:map.getZoom(),style:basemap.style,pins:endpoints.map(ep => ep.point)};
+    gallery.add([{image:frame.image,caption:'Captured endpoint map bounds '+JSON.stringify(frame.bounds),view}]);
     status('Map view added.');
   } catch (error) {status(error.message,'error');}
   finally {finish();}
@@ -438,13 +492,11 @@ byId('captureEndpoint').onclick = async () => {
 byId('contextImages').onchange = async event => {
   if (locked() || !event.target.files.length) return;
   const files = Array.from(event.target.files);
-  const available = 2-images.length;
+  const available = 2-gallery.items.length;
   begin('images','Preparing images…');
   try {
     const batch = await Promise.all(files.slice(0,available).map(readContextImage));
-    for (const image of batch) images.push({image,caption:'User-supplied endpoint image'});
-    clearReview();
-    previews();
+    gallery.add(batch.map(image => ({image,caption:'User-supplied endpoint image'})));
     status(files.length>available ? 'Only the first '+available+' selected image(s) fit. Check the previews.' : '');
   } catch (error) {status(error.message,'error');}
   finally {event.target.value='';finish();}
@@ -457,7 +509,7 @@ function display(result, kind, keepComparison = false) {
   gps.setRoute(kind === 'route' ? result : null);
   review.draw(result,kind);
   byId('showGuidance').hidden = !gps.available;
-  byId('closeAnalysis').lastChild.textContent = kind === 'scene' ? 'Edit scene' : 'Edit journey';
+  byId('closeAnalysis').lastChild.textContent = savedReport ? 'Edit copy' : kind === 'scene' ? 'Edit scene' : 'Edit journey';
   if (task === 'compare') return;
   if (result.status === 'needs_context') {
     const reference = result.alignment_failure && /^[a-f0-9-]{36}$/.test(result.operation_id ?? '') ?
@@ -479,6 +531,7 @@ byId('prepareAtlas').onclick = async () => {
 };
 function routeInputs() {
   validateJourney();
+  const images = gallery.items;
   const notes = notesForRequest({start:start.context,destination:end.context},byId('routeNotes').value,images.map(img=>img.caption));
   const vehicle = selectedVehicle();
   return {start:start.point,destination:end.point,mode:byId('travelMode').value,notes,context_images:images.map(img => img.image),
@@ -495,9 +548,8 @@ function sceneInputs() {
   });
 }
 async function refreshAfterWork() {
-  const [credit, reports] = await Promise.allSettled([account(),loadHistory()]);
+  const [credit] = await Promise.allSettled([account(),reports.load()]);
   if (credit.status === 'rejected') byId('creditBalance').textContent = 'Account';
-  if (reports.status === 'rejected') byId('savedReports').textContent = 'Could not load history. Select Refresh to retry.';
 }
 byId('analyzeRoute').onclick = async () => {
   if (task || !ready || byId('analyzeRoute').disabled) return;
@@ -601,86 +653,196 @@ dialog.addEventListener('close',async () => {
   }
 });
 
-function drawHistory() {
-  const host = byId('savedReports');
-  const filter = byId('reportFilter').value;
-  const rows = history.filter(item => !filter || item.operation_kind === filter);
-  host.replaceChildren();
-  byId('moreReports').hidden = rows.length <= historyLimit;
-  if (!rows.length) host.textContent = history.length ? 'No matching reports.' : 'Your saved routes and scene scans will appear here.';
-  for (const row of rows.slice(0,historyLimit)) {
-    const button = document.createElement('button');
-    const title = document.createElement('strong');
-    title.textContent = ({route:'Route',scan:'Scene scan'})[row.operation_kind] ?? 'Report';
-    const date = new Date(row.created_at*1000);
-    const time = document.createElement('time');
-    time.dateTime = date.toISOString();
-    time.textContent = date.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
-    const id = document.createElement('small');
-    id.textContent = '#'+row.report_id;
-    button.append(title,time,id);
-    button.onclick = () => openHistory(row.report_id);
-    host.append(button);
+// Drafts live only in this page. Browsing saved reports must never overwrite
+// either editor, including its attachments, geocoding caveats and comparison.
+const readFields = () => Object.fromEntries(formFields.map(id => [id,byId(id).value]));
+function rememberWorkspace() {
+  drafts[mode] = {
+    mode,fields:readFields(),observations:observations.read(),undo:observations.undo,
+    points:endpoints.map(ep => ({point:ep.point,label:ep.field.value,context:ep.context})),
+    images:gallery.items,removed:gallery.removed,result:review.current,kind:review.kind,selected:review.selectedIndex,
+    comparison:comparison.snapshot(),reviewing:!byId('review').hidden,
+    open:[...byId('editor').querySelectorAll('details[open][id]')].map(item => item.id),
+    center:map.getCenter(),zoom:map.getZoom(),scroll:panel.scrollTop,
+    hideMap:main.classList.contains('editor-expanded')
+  };
+}
+function updateDraftControls() {
+  if (!ready) return;
+  const images = gallery.items;
+  const previous = undo[mode];
+  byId('draftRecovery').hidden = !previous || !!savedReport || inHistory();
+  byId('draftNotice').textContent = previous?.message ?? '';
+  byId('newDraft').hidden = !hasDraft({
+    points:endpoints.map(ep => ({label:ep.field.value})),fields:readFields(),images,removed:gallery.removed,
+    observations:observations.read(),undo:observations.undo,result:review.current
+  });
+  byId('newDraft').title = isScene() ? 'New scene' : 'New route';
+  const outdated = captureOutdated(images,endpoints.map(ep => ep.point));
+  byId('imageWarning').hidden = !outdated;
+  byId('imageCount').dataset.stale = String(outdated);
+  if (outdated) byId('imageCount').textContent = 'Check pins';
+  else byId('imageCount').textContent = images.length+' / 2';
+  if (isScene()) return;
+  const text = routeNotesText({start:start.context,destination:end.context},byId('routeNotes').value,images.map(i => i.caption));
+  const budget = byId('notesBudget'), left = 1200 - text.length;
+  budget.dataset.over = String(left < 0);
+  byId('optionsSummary').dataset.over = String(left < 0);
+  if (left < 0) byId('optionsSummary').textContent = 'Shorten notes';
+  else optionsSummary();
+  budget.textContent = left < 0 ? 'Shorten notes by '+(-left)+' characters to include pin and image details.' :
+    left+' characters left'+(images.length || start.context || end.context ? ' after pin and image details.' : '.');
+  byId('routeNotes').setAttribute('aria-invalid',String(left < 0));
+}
+function renderWorkspace(draft,sync = true) {
+  cancelLookups();
+  setPick(null);
+  status();
+  clearReview();
+  for (const ep of endpoints) {removePoint(ep);ep.field.value='';}
+  setMode(draft.mode,sync);
+  for (const id of formFields) byId(id).value = draft.fields[id];
+  observations.write(draft.observations,draft.undo);
+  for (const box of byId('editor').querySelectorAll('details[id]')) box.open = draft.open.includes(box.id);
+  gallery.replace(draft.images,draft.removed);
+  showEditor();
+  vehiclePreview();
+  draft.points.forEach(({point,label,context},index) => {
+    const ep = endpoints[index];
+    if (point) setPoint(ep,point,label,context);
+    else ep.field.value = label;
+  });
+  if (draft.comparison) comparison.restore(draft.comparison);
+  else if (draft.result) display(draft.result,draft.kind);
+  if (draft.selected != null) review.inspectSection(draft.selected);
+  if (!draft.reviewing) {
+    showEditor();
+    status();
+  } else if (!draft.result) showReview(false);
+  if (draft.center) map.setView(draft.center,draft.zoom,{animate:false});
+  else if ((mode === 'scene' || !draft.result?.segments?.length) && (start.point || end.point)) fit();
+  showMap(!draft.hideMap);
+  updateControls();
+  panel.scrollTop = draft.scroll ?? 0;
+}
+function showTab(tab,sync = true) {
+  if (locked()) return;
+  cancelLookups();
+  status();
+  setPick(null);
+  const fromHistory = inHistory() || !!savedReport;
+  if (tab === 'reports') {
+    if (!fromHistory) {
+      rememberWorkspace();
+      resumeMode = mode;
+    }
+    const resume = byId('resumeWorkspace');
+    resume.hidden = !hasDraft(drafts[resumeMode]) && !undo[resumeMode];
+    resume.querySelector('span').textContent = 'Return to '+(resumeMode === 'route' ? 'route' : 'scene')+
+      (drafts[resumeMode]?.reviewing ? ' review' : ' draft');
+    byId('historyPanel').hidden = false;
+    byId('editor').hidden = byId('review').hidden = byId('reopenReview').hidden = true;
+    panel.scrollTop = 0;
+    activeTab(tab,sync);
+    updateControls();
+    if (savedReport) reports.focusReport(savedReport.report_id);
+    return;
+  }
+  if (fromHistory || tab !== mode) {
+    if (!fromHistory) rememberWorkspace();
+    const other = drafts[tab === 'route' ? 'scene' : 'route'];
+    // Seed the other editor with the same points on first visit only.
+    const draft = drafts[tab] ?? blankDraft(tab,defaults,other?.points);
+    savedReport = null;
+    drafts[tab] = null;
+    renderWorkspace(draft,sync);
+  } else {
+    setMode(tab,sync);
+    showEditor();
+    updateControls();
   }
 }
-async function loadHistory() {
-  const ticket = ++historyGeneration;
-  const rows = await read('/api/reports');
-  if (ticket !== historyGeneration) return;
-  history = rows;
-  drawHistory();
+function rememberPrevious(draft,message) {
+  if (hasDraft(draft)) undo[mode] = {draft,message};
 }
-async function openHistory(id) {
+byId('newDraft').onclick = () => {
+  if (locked()) return;
+  rememberWorkspace();
+  rememberPrevious(drafts[mode],isScene() ? 'New scene started.' : 'New route started.');
+  drafts[mode] = null;
+  const fresh = blankDraft(mode,defaults);
+  fresh.hideMap = main.classList.contains('editor-expanded');
+  renderWorkspace(fresh);
+  start.field.focus({preventScroll:true});
+};
+byId('restoreDraft').onclick = () => {
+  if (locked() || !undo[mode]) return;
+  const previous = undo[mode].draft;
+  delete undo[mode];
+  renderWorkspace(previous);
+  (previous.reviewing ? byId('reviewHeading') : start.field).focus({preventScroll:true});
+};
+byId('forgetDraft').onclick = () => {
+  delete undo[mode];
+  updateDraftControls();
+  (byId('review').hidden ? start.field : byId('reviewHeading')).focus({preventScroll:true});
+};
+byId('resumeWorkspace').onclick = () => showTab(resumeMode);
+byId('backToReports').onclick = () => showTab('reports');
+
+async function openHistory(row) {
   if (locked()) return;
   begin('report','Opening report…');
   try {
-    const result = await read('/api/reports/'+id);
-    const kind = result.provenance?.source === 'llm_visual_proposal' ? 'route' : 'scene';
-    clearReview();
-    // Restore only data saved with this report. Never attach previous uploads to a new trip.
-    for (const ep of endpoints) {removePoint(ep);ep.field.value='';}
-    images = [];
-    previews();
-    byId('routeNotes').value = '';
-    byId('routeVehicle').value = '';
-    byId('travelMode').value = result.mode === 'walking' ? 'walking' : 'driving';
-    byId('routeObjective').value = result.objective ?? 'balanced';
-    mode = kind;
-    const obs = result.observations;
-    observations.write({});
-    byId('sceneVehicle').value = 'Car';
-    if (kind === 'route') {
-      if (vehicles.some(vehicle => vehicle.id === result.vehicle?.id)) byId('routeVehicle').value = result.vehicle.id;
-      for (const ep of endpoints) if (result[ep.key]) setPoint(ep,result[ep.key]);
-    } else if (obs) {
-      if (Number.isFinite(obs.latitude) && Number.isFinite(obs.longitude) && Math.abs(obs.latitude)<=85 && Math.abs(obs.longitude)<=180) setPoint(start,{latitude:obs.latitude,longitude:obs.longitude});
-      end.field.value = obs.destination ?? '';
-      observations.write(Object.fromEntries(observationFields.map(k => [k,hasObservation(obs[k]) ? obs[k] : ''])));
-      if ([...byId('sceneModel').options].some(option => option.value === obs.model)) byId('sceneModel').value = obs.model;
-      const vehicleType = byId('sceneVehicle');
-      vehicleType.value = [...vehicleType.options].find(o=>o.value.toLowerCase()===obs.vehicle_type?.toLowerCase())?.value ?? 'Other';
-      if (start.point) fit();
-    }
-    vehiclePreview();
-    finish();
-    showTab(kind);
-    display(result,kind);
-    if (kind === 'route' && result.vehicle && !byId('routeVehicle').value) {
+    const result = await read('/api/reports/'+row.report_id);
+    const options = id => [...byId(id).options].map(option => option.value);
+    const draft = reportDraft(row,result,defaults,{
+      vehicles:options('routeVehicle'),objectives:options('routeObjective'),
+      models:options('sceneModel'),types:options('sceneVehicle')
+    });
+    savedReport = row;
+    renderWorkspace(draft);
+    if (draft.mode === 'route' && result.vehicle && !draft.fields.routeVehicle) {
       status('The saved vehicle isn’t available in your garage. Choose a vehicle before planning again.');
     }
-  } catch (error) {status(error.message,'error');}
-  finally {finish();}
+  } catch (error) {
+    if (!inHistory()) {
+      finish();
+      showTab('reports');
+    }
+    status(error.message,'error');
+  } finally {finish();}
 }
-byId('reportFilter').onchange = () => {historyLimit=20;drawHistory();};
-byId('moreReports').onclick = () => {historyLimit+=20;drawHistory();};
 byId('refreshReports').onclick = async () => {
   begin('refresh','Refreshing reports…');
-  try {await loadHistory();status();}
+  try {await reports.load();status();}
   catch (error) {status(error.message,'error');}
   finally {finish();}
 };
 
-let fullscreenOpener = null;
+let fullscreenOpener = null, replanPoint = null;
+function requestReplan(point) {
+  // GPS has stopped. Leave the map before installing a fresh editor so the
+  // next route is never submitted by the guidance controls.
+  replanPoint = point;
+  byId('fullscreen').click();
+}
+function startReplan(point) {
+  if (!savedReport) rememberWorkspace();
+  rememberPrevious(drafts.route,'Using your GPS start.');
+  const destination = {point:end.point,label:end.field.value,context:end.context};
+  const draft = blankDraft('route',defaults,[
+    {point,label:point.latitude.toFixed(6)+', '+point.longitude.toFixed(6)},destination
+  ]);
+  // Keep the travel choices, but old entrance notes and images could refer
+  // to the former starting point.
+  for (const id of ['routeVehicle','travelMode','routeObjective']) draft.fields[id] = byId(id).value;
+  savedReport = null;
+  drafts.route = null;
+  renderWorkspace(draft);
+  status('Check your new start and destination. No scan has been used.');
+  start.field.focus({preventScroll:true});
+}
 function fullscreenChanged() {
   if (!map) return;
   const full = isPlannerFullscreen();
@@ -700,6 +862,10 @@ function fullscreenChanged() {
       byId('gpsStart').focus({preventScroll:true});
     } else if (full) {
       byId('exitMap').focus({preventScroll:true});
+    } else if (replanPoint) {
+      const point = replanPoint;
+      replanPoint = fullscreenOpener = null;
+      startReplan(point);
     } else {
       fullscreenOpener?.focus({preventScroll:true});
       fullscreenOpener = null;
@@ -709,7 +875,11 @@ function fullscreenChanged() {
 async function fullscreen(event) {
   if (!map) return;
   if (document.fullscreenElement) {
-    await document.exitFullscreen();
+    try {await document.exitFullscreen();}
+    catch {
+      replanPoint = null;
+      if (isPlannerFullscreen() && gps.available) gps.showPreview();
+    }
     return;
   }
   if (main.classList.contains('app-fullscreen')) main.classList.remove('app-fullscreen');
@@ -725,7 +895,7 @@ document.addEventListener('fullscreenchange',fullscreenChanged);
 window.addEventListener('plannerfullscreenchange',fullscreenChanged);
 window.addEventListener('keydown',event => {
   if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return;
-  if (pick) setPick(null);
+  if (pick) cancelPick();
   else if (main.classList.contains('app-fullscreen')) byId('exitMap').click();
 });
 
@@ -736,13 +906,13 @@ async function loadPlanner() {
   try {
     const user = await account();
     if (!user) return;
-    basemap = plannerMap();
+    basemap = plannerMap(units);
     map = basemap.map;
     const alternatePane = map.createPane('routeAlternatives');
     alternatePane.style.zIndex = '375';
     alternatePane.style.pointerEvents = 'none';
     alternatives = L.featureGroup().addTo(map);
-    review = plannerReview({map,layer:basemap.layer,placePicked,showReview,showMap});
+    review = plannerReview({map,layer:basemap.layer,placePicked,showReview,showMap,units});
     comparison = routeComparison(byId('routeComparison'),(result,options) => {
       if (review.current !== result) display(result,'route',true);
       alternatives.clearLayers();
@@ -753,14 +923,18 @@ async function loadPlanner() {
         }
       }
       review.raise();
+    },units);
+    gps = gpsGuidance(map,review,{
+      units,
+      onReplan:requestReplan,
+      canReplan:() => !locked() && !inHistory() && mode === 'route' && !!end.point
     });
-    gps = gpsGuidance(map,review);
     if (location.hash === '#locationMap') {
       byId('radarToggle').checked = true;
       basemap.layers(true);
     }
     attachRadar(map);
-    loadHistory().catch(() => {byId('savedReports').textContent='Reports unavailable. Select Refresh to retry.';});
+    reports.load().catch(() => {}); // The history panel supplies its own retry control.
     const [garage,models] = await Promise.all([
       read('/api/garage/vehicles').catch(() => ({vehicles:[],unavailable:true})),
       read('/api/config').catch(() => ({models:[]}))
@@ -773,6 +947,8 @@ async function loadPlanner() {
     if (!select.options.length) select.append(new Option('Unavailable',''));
     const active = selectedVehicle();
     if (active) byId('sceneVehicle').value = active.kind[0].toUpperCase()+active.kind.slice(1);
+    defaults = readFields();
+    if (selectedTab() === 'scene') setMode('scene',false);
     vehiclePreview();
     ready = true;
     showTab(selectedTab(),false);

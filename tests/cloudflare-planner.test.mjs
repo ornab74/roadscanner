@@ -4,6 +4,9 @@ import {parseCoordinates,scenePayload,caution,coverageText,notesForRequest} from
 import {validateScan} from '../cloudflare/security.mjs';
 import {observationChange} from '../cloudflare/public/pages/scene-fields.mjs';
 import {filterSections,sectionProfile} from '../cloudflare/public/pages/planner-sections.mjs';
+import {blankDraft,hasDraft,reportDraft} from '../cloudflare/public/pages/planner-drafts.mjs';
+import {historyRows} from '../cloudflare/public/pages/planner-history.mjs';
+import {captureOutdated} from '../cloudflare/public/pages/planner-images.mjs';
 
 test('planner parses signed latitude, longitude and rejects out-of-map coordinates',()=>{
   assert.deepEqual(parseCoordinates('  -0.5, +.25\n'),{latitude:-.5,longitude:.25});
@@ -66,4 +69,63 @@ test('section filters preserve geometry indices, unmatched distances and unknown
   assert.equal(filterSections(items,'lower','Turn').length,0);
   assert.equal(filterSections(items,'unknown','2')[0].index,1);
   assert.equal(filterSections(items,'','').length,4);
+});
+
+test('history uses local calendar boundaries and searches the report number without matching the date',()=>{
+  const now = new Date(2026,0,1,0,10);
+  const rows = [
+    {report_id:210,created_at:+now/1000,operation_kind:'route'},
+    {report_id:25,created_at:+new Date(2025,11,31,23,50)/1000,operation_kind:'scan'},
+    {report_id:31,created_at:+new Date(2025,11,21,10,40)/1000,operation_kind:'route'}
+  ];
+  const ids = (query,kind='') => historyRows(rows,kind,query,now).map(r=>r.report_id);
+  assert.deepEqual(ids('  tODAy  '),[210]);
+  assert.deepEqual(ids('Yesterday','scan'),[25]);
+  assert.deepEqual(ids('yesterday','route'),[]);
+  assert.deepEqual(ids('21'),[210]);
+  assert.deepEqual(ids('2025-12-21'),[31]);
+  assert.deepEqual(ids('#2'),[210,25]);
+  assert.deepEqual(ids('route  #2'),[210]);
+  assert.deepEqual(ids('2025-12-31'),[25]);
+  assert.deepEqual(ids(''),[210,25,31]);
+  assert.equal(historyRows([], '', '', now).length,0);
+});
+
+test('drafts isolate notes, image references, saved geometry and vehicle choices',()=>{
+  const defaults = {routeNotes:'',routeVehicle:'my-car',travelMode:'driving',routeObjective:'balanced',sceneVehicle:'Truck',sceneModel:'openai'};
+  const available = {vehicles:['my-car'],models:['openai'],types:['Car','Truck','Other'],objectives:['fuel','balanced']};
+  const before = blankDraft('route',defaults);
+  assert.equal(hasDraft(before),false);
+  before.images.push({image:'local only'});
+  before.fields.routeNotes = 'Loading gate';
+  assert.equal(hasDraft(before),true);
+  const route = reportDraft({operation_kind:'route'},{mode:'walking',vehicle:{id:'removed'},objective:'fuel',
+    start:{latitude:0,longitude:20,other:'not part of coordinates'},destination:{latitude:0,longitude:21}},defaults,available);
+  assert.equal(route.fields.routeVehicle,'');
+  assert.equal(route.fields.travelMode,'walking');
+  assert.equal(route.fields.routeObjective,'balanced');
+  assert.deepEqual(route.points[0].point,{latitude:0,longitude:20});
+  assert.equal(route.fields.routeNotes,'');
+  assert.deepEqual(route.images,[]);
+  const scene = reportDraft({operation_kind:'scan'},{observations:{
+    destination:'School',weather:'Rain',road_type:'unknown',latitude:33,longitude:-114,model:'missing',vehicle_type:'car'
+  }},defaults,available);
+  assert.equal(scene.fields.sceneModel,'openai');
+  assert.equal(scene.fields.sceneVehicle,'Car');
+  assert.equal(scene.observations.weather,'Rain');
+  assert.equal(scene.observations.road_type,'');
+  assert.equal(scene.points[1].label,'School');
+  assert.equal(scene.points[1].point,undefined);
+  assert.equal(defaults.routeVehicle,'my-car');
+  assert.equal(before.fields.routeNotes,'Loading gate');
+  assert.equal(before.images.length,1);
+});
+test('only map images with changed or removed captured pins need a warning',()=>{
+  const a = {latitude:0,longitude:0}, b = {latitude:0,longitude:1};
+  const items = [{image:'upload'},{image:'map',view:{pins:[a,b]}}];
+  assert.equal(captureOutdated(items,[{...a},{...b}]),false);
+  assert.equal(captureOutdated(items,[b,a]),true);
+  assert.equal(captureOutdated(items,[a,null]),true);
+  assert.equal(captureOutdated([{image:'upload'}],[b,a]),false);
+  assert.equal(captureOutdated([{view:{pins:[null,b]}}],[a,b]),false);
 });

@@ -40,11 +40,15 @@ export function coverageText(metrics) {
   return Math.min(coverage < 1 ? 99 : 100, Math.floor(coverage * 100 + 1e-10)) + '% scored';
 }
 
-export function notesForRequest(context, notes, captions) {
-  const combined = [
+export function routeNotesText(context, notes, captions) {
+  return [
     ...Object.entries(context).filter(([,value]) => value).map(([key,value]) => key+' endpoint geocoding: '+value),
     notes.trim(), ...captions
   ].filter(Boolean).join('\n');
+}
+
+export function notesForRequest(context, notes, captions) {
+  const combined = routeNotesText(context,notes,captions);
   if (combined.length > 1200) throw Error('Shorten your notes by '+(combined.length - 1200)+' characters to leave room for pin and image details.');
   return combined;
 }

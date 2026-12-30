@@ -3,7 +3,7 @@ import {advancedText,voiceCommand} from './voice-guidance.mjs';
 import {api,csrfFetch} from './common.mjs';
 
 const previewText='Hello. I’m Atlas, your AI-generated route voice. When you’re ready, we’ll look at the journey ahead… one clear step at a time.';
-export function navigationVoice({isActive,isFullscreen,onSettingsChange,weather}){
+export function navigationVoice({isActive,isFullscreen,onSettingsChange,weather,getUnits=()=>'imperial'}){
  const el=id=>document.getElementById(id);let route=null,generation=0,controller=null,audio=null,url=null,blocked=false;
  const browserAvailable=()=>!!window.speechSynthesis&&!!window.SpeechSynthesisUtterance;
  function status(text){el('gpsVoiceStatus').textContent=text;}
@@ -67,6 +67,7 @@ export function navigationVoice({isActive,isFullscreen,onSettingsChange,weather}
   const issued=Date.now(),token=generation,valid=()=>token===generation&&isFullscreen()&&!document.hidden&&(preview||isActive());
   if(!preview)live.pause(true);
   const mode=el('gpsVoiceMode').value;
+  if(getUnits()==='metric')cue={...cue,units:'metric'};
   const advanced=el('gpsVoicePreset').value==='advanced';
   if(advanced && (cue.cue==='preview'||route?.segments?.length)){
    cue={...cue,text:advancedText(cue,route?.segments)};
@@ -81,6 +82,7 @@ export function navigationVoice({isActive,isFullscreen,onSettingsChange,weather}
   try{
    if(!valid())return;
    const body={cue:cue.cue,preset:el('gpsVoicePreset').value,...(cue.cue==='preview'?{}:{report_id:route.report_id}),...(cue.cue==='turn'?{section_index:cue.section_index,distance_m:cue.distance_m}:cue.cue==='approach'?{distance_m:cue.distance_m}:{})};
+   if(cue.units==='metric')body.units='metric';
    const response=await csrfFetch('/api/route/voice',{method:'POST',credentials:'same-origin',cache:'no-store',signal:controller.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
    if(!response.ok)throw Error(response.status===429?'quota':'unavailable');
    if(!(response.headers.get('Content-Type')??'').startsWith('audio/'))throw Error('unavailable');
@@ -153,5 +155,5 @@ export function navigationVoice({isActive,isFullscreen,onSettingsChange,weather}
   if(!Recognizer&&!liveAvailable)microphone=false;
   showMode();
   if(!config.enabled){el('gpsVoiceMode').value='device';el('gpsVoiceMode').querySelector('option[value=gpt]').disabled=true;status('GPT voice is unavailable · device voice selected');}}).catch(()=>{status('GPT availability unknown · device fallback is available');});
- return {speak,stopListening,stop(){live.end();stop();},reset,readStatus,update:live.update,setRoute(value){live.end();stop();route=value;el('gpsVoiceSummary').disabled=!Number.isSafeInteger(route?.report_id);}};
+ return {speak,stopListening,stopPlayback:stop,stop(){live.end();stop();},reset,readStatus,update:live.update,setRoute(value){live.end();stop();route=value;el('gpsVoiceSummary').disabled=!Number.isSafeInteger(route?.report_id);}};
 }

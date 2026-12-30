@@ -2,18 +2,20 @@ import {fitView} from './planner-map.mjs';
 import {caution} from './planner-data.mjs';
 import {navigationDisplay} from './navigation-display.mjs';
 import {navigationWeather} from './navigation-weather.mjs';
-import {guidanceStage,tripStatus,sectionRisk} from './voice-guidance.mjs';
+import {guidanceStage,tripStatus,sectionRisk,spokenDistance} from './voice-guidance.mjs';
 import {navigationVoice} from './navigation-voice.mjs';
 import {vehicleMapIcon} from './vehicle-marker.mjs';
-import {prepareRoute,progress,distance,distanceText,timeText} from './route-progress.mjs';
+import {prepareRoute,progress,distance,timeText,maneuverKind} from './route-progress.mjs';
 export const isPlannerFullscreen=()=>!!document.fullscreenElement||!!document.querySelector('.planner-content')?.classList.contains('app-fullscreen');
-export function gpsGuidance(map,review){
+export function gpsGuidance(map,review,{onReplan,canReplan,units}){
  const el=id=>document.getElementById(id),panel=el('gpsGuide');
  const display=navigationDisplay(panel);
  const gpsPane=map.getPane('gpsPosition')??map.createPane('gpsPosition');gpsPane.style.zIndex='650';gpsPane.style.pointerEvents='none';
  let vehicle=null,route=null,sections=[],watch=null,marker=null,accuracyRing=null,last=null,along=null,generation=0,timer=null,lastFix=0,spoken=null,firstFix=true,currentIndex=null;
  let lastPositionTime=0, lastMatchTime=0, latestCue=null, latestStatus='', previewIndex=0, estimate=null;
- const weather=navigationWeather();
+ let measurements=null;
+ const getUnits=()=>units.name;
+ const weather=navigationWeather(getUnits);
  const riskButton=el('gpsVoiceRisk');
  const weatherButton=el('gpsVoiceWeather');
  let cueRevision=0;
@@ -42,7 +44,7 @@ export function gpsGuidance(map,review){
  repeat.onclick=()=>{
   if(latestCue && Date.now()-lastFix<15000 && el('gpsVoice').checked) speaker.speak(latestCue);
  };
- const speaker=navigationVoice({isActive:()=>watch!==null&&el('gpsVoice').checked,isFullscreen:isPlannerFullscreen,weather:weather.read,onSettingsChange:()=>{clearQuestions();spoken=null;latestCue=null;repeat.disabled=true;trip.disabled=true;}});
+ const speaker=navigationVoice({getUnits,isActive:()=>watch!==null&&el('gpsVoice').checked,isFullscreen:isPlannerFullscreen,weather:weather.read,onSettingsChange:()=>{clearQuestions();spoken=null;latestCue=null;repeat.disabled=true;trip.disabled=true;}});
  const settings=el('guidanceSettings');
  el('openGuidanceSettings').onclick=()=>{
   settings.showModal();
@@ -55,6 +57,15 @@ export function gpsGuidance(map,review){
   el('openGuidanceSettings').focus({preventScroll:true});
  };
  const trackingFields=['gpsTurnDistance','gpsTurnTime','gpsRemaining','gpsSpeed','gpsAccuracy','gpsArrival','gpsDuration'];
+ function following(enabled){
+  el('gpsFollow').checked=enabled;
+  el('gpsRecenter').dataset.following=String(enabled);
+  el('gpsRecenter').title=enabled?'Center on your GPS position':'Resume following your GPS position';
+ }
+ function mayReplan(){
+  return watch!==null && isPlannerFullscreen() && !document.hidden && canReplan() &&
+    last && last.accuracy<=60 && Math.abs(last.point[1])<=85 && Date.now()-last.time<15000;
+ }
  function state(name,label){
   panel.dataset.state=name;
   el('gpsSignal').textContent=label;
@@ -63,14 +74,39 @@ export function gpsGuidance(map,review){
   el('previewSteps').hidden=!route || name!=='ready';
   el('gpsJourney').classList.toggle('preview',name==='ready');
   el('gpsRecenter').disabled=!marker;
+  el('routeRecovery').hidden=name!=='offroute'||!mayReplan();
+  el('returnToPreview').hidden=!['denied','paused'].includes(name);
   el('gpsRisk').disabled=currentIndex===null;
   display.refresh();
  }
  function clearTravel(){clearQuestions();latestCue=null;repeat.disabled=true;trip.disabled=true;el('gpsProgress').value=0;el('gpsProgress').setAttribute('aria-valuetext','Position unavailable');for(const id of ['gpsTurnDistance','gpsTurnTime','gpsRemaining','gpsArrival','gpsDuration'])el(id).textContent='—';el('gpsThen').textContent='Turn cues paused until a reliable position is available.';el('gpsRisk').textContent='Caution —';el('gpsRisk').removeAttribute('title');el('gpsRisk').dataset.level='unknown';el('gpsCurrent').textContent='';el('gpsRoadName').textContent='';el('gpsSection').textContent='Position not matched';currentIndex=null;el('gpsManeuver').textContent='—';speaker.stop();spoken=null;}
- function maneuver(text=''){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');svg.setAttribute('viewBox','0 0 48 48');svg.setAttribute('width','42');svg.setAttribute('height','48');svg.setAttribute('aria-hidden','true');const action=text.split(/[.;]/,1)[0];
-  const direction=action.match(/\b(?:turn|bear|keep|merge|slight|sharp|take a|go|veer)\s+(?:(?:slightly|sharply|slight|sharp)\s+)?(left|right)\b/i)?.[1]?.toLowerCase();
-  const left=direction==='left',right=direction==='right',back=/\bu[ -]?turn\b/i.test(action),round=/\broundabout\b/i.test(action);
-  path.setAttribute('d',/destination|entrance/i.test(action)&&!direction?'M12 41V8Q19 4 26 8T40 8V26Q33 30 26 26T12 26':back?'M34 40V18C34 4 14 4 14 18V28M7 21L14 28L21 21':round?'M24 40V32C6 30 7 10 22 10C37 10 39 29 26 31M26 22V31H35':left?'M32 40V17H9M19 7L9 17L19 27':right?'M16 40V17H39M29 7L39 17L29 27':'M24 40V7M13 18L24 7L35 18');path.setAttribute('fill','none');path.setAttribute('stroke','currentColor');path.setAttribute('stroke-width','5');path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');svg.append(path);el('gpsManeuver').replaceChildren(svg);}
+ const signs={
+  route:'M15 36a5 5 0 1 0-10 0 5 5 0 1 0 10 0M43 12a5 5 0 1 0-10 0 5 5 0 1 0 10 0M15 36h15a6 6 0 0 0 0-12H18a6 6 0 0 1 0-12h15',
+  arrival:'M12 41V8Q19 4 26 8T40 8V26Q33 30 26 26T12 26',
+  uturn:'M34 40V18C34 4 14 4 14 18V28M7 21L14 28L21 21',
+  roundabout:'M24 40V32C6 30 7 10 22 10C37 10 39 29 26 31M26 22V31H35',
+  left:'M32 40V17H9M19 7L9 17L19 27',
+  right:'M16 40V17H39M29 7L39 17L29 27',
+  straight:'M24 40V7M13 18L24 7L35 18'
+ };
+ function maneuver(text){
+  const icon=el('gpsManeuver'),kind=maneuverKind(text);
+  if(icon.firstElementChild?.dataset.kind===kind)return;
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');
+  svg.dataset.kind=kind;
+  svg.setAttribute('viewBox','0 0 48 48');
+  svg.setAttribute('width','42');
+  svg.setAttribute('height','48');
+  svg.setAttribute('aria-hidden','true');
+  path.setAttribute('d',signs[kind]);
+  path.setAttribute('fill','none');
+  path.setAttribute('stroke','currentColor');
+  path.setAttribute('stroke-width',kind==='route'?'4':'5');
+  path.setAttribute('stroke-linecap','round');
+  path.setAttribute('stroke-linejoin','round');
+  svg.append(path);
+  icon.replaceChildren(svg);
+ }
  const startButton=el('gpsStart');
  const startLabel=startButton.textContent;
  function setRisk(index){
@@ -85,12 +121,12 @@ export function gpsGuidance(map,review){
   currentIndex=index;
   const s=sections[index], part=route.sections[index];
   el('gpsCueTitle').textContent='Section length';
-  el('gpsTurnDistance').textContent=distanceText(part.end-part.begin);
+  el('gpsTurnDistance').textContent=units.distance(part.end-part.begin);
   el('gpsInstruction').textContent=s.instruction;
   el('gpsRoadName').textContent=s.street??'';
   el('gpsThen').textContent=sections[index+1]?'Then · '+sections[index+1].instruction:'Check the destination and actual entrance.';
   el('gpsSection').textContent=sections.length+' sections';
-  el('gpsRemaining').textContent=distanceText(route.total);
+  el('gpsRemaining').textContent=units.distance(route.total);
   el('gpsDuration').textContent=Number.isFinite(estimate)?'~'+timeText(estimate):'—';
   el('previewPrev').disabled=index===0;
   el('previewNext').disabled=index===sections.length-1;
@@ -118,6 +154,7 @@ export function gpsGuidance(map,review){
   state('paused','GPS paused');
  }
  function stop(message='GPS guidance stopped.'){
+  measurements=null;
   lastMatchTime=0;
   el('gpsCueTitle').textContent='GPS guidance';
   startButton.textContent=startLabel;
@@ -140,7 +177,7 @@ export function gpsGuidance(map,review){
   el('gpsStart').disabled=watch!==null||!route;
   map.invalidateSize({animate:false});
  }
- function announce(p,arrival,speed){
+ function announce(p,arrival,speed,unitsChanged=false){
   if(!el('gpsVoice').checked)return;
   const advanced=el('gpsVoicePreset').value==='advanced';
   const stage=arrival?4:advanced?guidanceStage(p.beforeTurn,speed):p.beforeTurn<25?3:p.beforeTurn<100?2:0;
@@ -149,15 +186,15 @@ export function gpsGuidance(map,review){
    section_index:p.index+1,
    distance_m:p.beforeTurn,
    max_age_ms:arrival?8000:Math.min(8000,Math.max(1200,p.beforeTurn/Math.max(speed??0,.5)*500)),
-   text:(arrival?'Near the proposed destination. Confirm its entrance.':'In '+distanceText(p.beforeTurn)+', '+p.next).slice(0,600)
+   text:(arrival?'Near the proposed destination. Confirm its entrance.':'In '+spokenDistance(p.beforeTurn,units.name)+', '+p.next).slice(0,600)
   };
-  latestStatus=arrival?'Near the mapped destination. Confirm the entrance.':tripStatus(p,speed);
-  const announceNow=spoken?.index!==p.index||stage>spoken.stage;
+  latestStatus=arrival?'Near the mapped destination. Confirm the entrance.':tripStatus(p,speed,units.name);
+  const announceNow=!unitsChanged&&(spoken?.index!==p.index||stage>spoken.stage);
   const areaChanged=weather.locate(last.point);
   riskButton.disabled=weatherButton.disabled=false;
   const risk=sectionRisk(sections[p.index],p.index,sections.length);
   const next=arrival?'At proposed endpoint.':latestCue.text;
-  speaker.update(['Next: '+next.slice(0,175),risk,latestStatus].join(' '),announceNow,areaChanged);
+  speaker.update(['Next: '+next.slice(0,175),risk,latestStatus].join(' '),announceNow,areaChanged||unitsChanged);
   repeat.disabled=false;
   trip.disabled=false;
   if(!announceNow)return;
@@ -166,10 +203,34 @@ export function gpsGuidance(map,review){
   speaker.speak(latestCue);
  }
  function stale(message='GPS signal is stale. Turn cues are paused until a fresh fix arrives.'){
+  measurements=null;
   for(const layer of [marker,accuracyRing])if(layer)map.removeLayer(layer);
   marker=null;accuracyRing=null;last=null;firstFix=true;
   window.dispatchEvent(new CustomEvent('qrs:gps-quality',{detail:{accuracy:null}}));
   clearTravel();el('gpsCueTitle').textContent='Turn cues paused';el('gpsSpeed').textContent='—';el('gpsAccuracy').textContent='—';el('gpsInstruction').textContent=message;state('stale','Waiting for fresh GPS');}
+ function renderMeasurements(){
+  const {accuracy,speed,match}=measurements;
+  el('gpsAccuracy').textContent=units.accuracy(accuracy);
+  el('gpsSpeed').textContent=units.speed(speed);
+  if(!match)return;
+  el('gpsTurnDistance').textContent=units.distance(match.beforeTurn);
+  el('gpsRemaining').textContent=units.distance(match.remaining);
+ }
+ function refreshUnits(){
+  speaker.stopPlayback();
+  if(watch===null){
+   if(!panel.hidden&&panel.dataset.state==='ready')preview(previewIndex);
+   return;
+  }
+  if(!measurements)return;
+  if(Date.now()-lastFix>=15000){stale();return;}
+  renderMeasurements();
+  display.refresh();
+  // Update repeat and trip status without spending another voice cue.
+  if(measurements.match&&canAnswer()){
+   announce(measurements.match,panel.dataset.state==='arrival',measurements.speed,true);
+  }
+ }
  function fix(position){
   if(watch===null||!route)return;if(!isPlannerFullscreen()){stop();return;}
   const c=position.coords,point=[c.longitude,c.latitude],time=position.timestamp??Date.now();
@@ -183,8 +244,9 @@ export function gpsGuidance(map,review){
   else{marker.setLatLng([c.latitude,c.longitude]);if(vehicle)marker.setIcon(vehicleMapIcon(vehicle,heading));}
   if(!accuracyRing)accuracyRing=L.circle([c.latitude,c.longitude],{radius:Math.min(c.accuracy,1000),color:'#49c2ff',weight:1,fillColor:'#49c2ff',fillOpacity:.08,interactive:false}).addTo(map);
   else accuracyRing.setLatLng([c.latitude,c.longitude]).setRadius(Math.min(c.accuracy,1000));
-  el('gpsAccuracy').textContent=Math.round(c.accuracy)+' m';window.dispatchEvent(new CustomEvent('qrs:gps-quality',{detail:{accuracy:c.accuracy}}));
-  if(c.accuracy>60){clearTravel();el('gpsCueTitle').textContent='Turn cues paused';el('gpsSpeed').textContent='—';el('gpsInstruction').textContent='GPS accuracy is too low for turn guidance. Waiting for a better fix.';state('weak','Low GPS accuracy');last=null;return;}
+  measurements={accuracy:c.accuracy,speed:null,match:null};
+  window.dispatchEvent(new CustomEvent('qrs:gps-quality',{detail:{accuracy:c.accuracy}}));
+  if(c.accuracy>60){clearTravel();renderMeasurements();el('gpsCueTitle').textContent='Turn cues paused';el('gpsInstruction').textContent='GPS accuracy is too low for turn guidance. Waiting for a better fix.';state('weak','Low GPS accuracy');last=null;return;}
   const dt=last?(time-last.time)/1000:0;let speed=Number.isFinite(c.speed)&&c.speed>=0?c.speed:null;
   if(speed===null&&last&&dt>=1&&dt<30&&c.accuracy<25&&last.accuracy<25)speed=distance(last.point,point)/dt;
   if(speed!==null&&speed>90)speed=null;
@@ -192,12 +254,29 @@ export function gpsGuidance(map,review){
   // last raw fix would permanently reject a rejoin more than 250 m ahead.
   const elapsed=(time-lastMatchTime)/1000;
   const advance=lastMatchTime ? Math.max(250,Math.max(speed??0,15)*elapsed*2+c.accuracy*2) : Infinity;
-  const p=progress(route,point,along,advance);el('gpsSpeed').textContent=speed!==null?Math.round(speed*2.23694)+' mph':'—';
-  if(!p||p.offRoute>Math.max(65,c.accuracy*2)){clearTravel();el('gpsCueTitle').textContent='Turn cues paused';el('gpsInstruction').textContent='Away from the proposed path. Review the map and replan when safe; turn guidance is paused.';state('offroute','Off proposed route');last={point,time,accuracy:c.accuracy};return;}
+  const p=progress(route,point,along,advance);
+  measurements.speed=speed;
+  if(!p||p.offRoute>Math.max(65,c.accuracy*2)){
+   clearTravel();
+   renderMeasurements();
+   el('gpsCueTitle').textContent='Turn cues paused';
+   el('gpsInstruction').textContent='You’re off the proposed route. Stop somewhere safe before replanning.';
+   last={point,time,accuracy:c.accuracy};
+   if(el('gpsFollow').checked){
+    if(firstFix || panel.dataset.state!=='offroute'){
+     map.setView([c.latitude,c.longitude],Math.min(map.getZoom(),16),{animate:false});
+    }else map.panTo([c.latitude,c.longitude],{animate:true,duration:.4});
+   }
+   firstFix=false;
+   state('offroute','Off proposed route');
+   return;
+  }
   el('gpsCueTitle').textContent=p.last?'To proposed destination':'Next proposed maneuver';
   currentIndex=p.index;along=p.along;lastMatchTime=time;last={point,time,accuracy:c.accuracy};
-  el('gpsTurnDistance').textContent=distanceText(p.beforeTurn);el('gpsTurnTime').textContent=speed!==null&&speed>.5?'~'+timeText(p.beforeTurn/speed):'Speed needed';
-  el('gpsRemaining').textContent=distanceText(p.remaining);el('gpsCurrent').textContent=p.current;el('gpsRoadName').textContent='ON '+(p.road||'Mapped connector');maneuver(p.next);
+  measurements.match=p;
+  renderMeasurements();
+  el('gpsTurnTime').textContent=speed!==null&&speed>.5?'~'+timeText(p.beforeTurn/speed):'Speed needed';
+  el('gpsCurrent').textContent=p.current;el('gpsRoadName').textContent='ON '+(p.road||'Mapped connector');maneuver(p.next);
   el('gpsProgress').value=route.total?Math.min(100,p.along/route.total*100):0;el('gpsProgress').setAttribute('aria-valuetext',Math.round(el('gpsProgress').value)+' percent of proposed route');el('gpsSection').textContent='Section '+(p.index+1)+' / '+sections.length;
   const moving=speed!==null&&speed>=1.5,seconds=moving?p.remaining/speed:null;
   el('gpsDuration').textContent=seconds===null?'—':'~'+timeText(seconds);el('gpsArrival').textContent=seconds===null?'Pace needed':new Date(Date.now()+seconds*1000).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
@@ -205,14 +284,20 @@ export function gpsGuidance(map,review){
   el('gpsThen').textContent=sections[p.index+2]?'THEN · '+sections[p.index+2].instruction:p.last?'FINAL APPROACH · Confirm the actual entrance.':'THEN · Approach the proposed destination.';
   const arrival=distance(point,route.destination)<Math.max(20,c.accuracy)&&p.remaining<50;
   el('gpsInstruction').textContent=arrival?'Near the proposed destination. Confirm the actual entrance or unit.':!p.last&&p.beforeTurn<25&&c.accuracy<25?'Proposed turn now: '+p.next:p.next;
+  if(panel.dataset.state==='offroute')firstFix=true;
   state(arrival?'arrival':'tracking',arrival?'Near mapped endpoint':'GPS tracking');announce(p,arrival,speed);
   if(el('gpsFollow').checked){if(firstFix)map.setView([c.latitude,c.longitude],17,{animate:false});else map.panTo([c.latitude,c.longitude],{animate:true,duration:.4});}firstFix=false;
  }
  el('gpsStart').onclick=()=>{
-  if(document.hidden||!isPlannerFullscreen()||!route||watch!==null)return;if(!navigator.geolocation){el('gpsInstruction').textContent='GPS is unavailable. This feature needs device location; map preview remains available.';return;}
+  if(document.hidden||!isPlannerFullscreen()||!route||watch!==null)return;
+  if(!navigator.geolocation){
+   stop('Device location is unavailable. You can still preview the proposed route.');
+   state('denied','GPS unavailable');
+   return;
+  }
   map.closePopup();
   panel.scrollTop=0;
-  el('gpsFollow').checked=true;
+  following(true);
   el('gpsDistanceLabel').textContent='Remaining';
   el('gpsDurationLabel').textContent='Travel time';
   stop('Waiting for GPS…');state('waiting','Acquiring GPS');el('gpsStart').disabled=true;el('gpsStop').disabled=false;const session=generation;lastFix=Date.now();
@@ -220,23 +305,47 @@ export function gpsGuidance(map,review){
   display.start();
   timer=setInterval(()=>{if(watch!==null&&panel.dataset.state!=='stale'&&Date.now()-lastFix>15000)stale();},1000);
  };
- el('gpsRisk').onclick=()=>{if(currentIndex!==null)review.inspectSection(currentIndex,{popup:true});};
+ el('gpsRisk').onclick=()=>{
+  if(currentIndex===null)return;
+  if(watch!==null)following(false);
+  review.inspectSection(currentIndex,{popup:true});
+ };
  el('gpsVoice').onchange=()=>{spoken=null;speaker.reset();};
- map.on('dragstart',()=>{if(watch!==null)el('gpsFollow').checked=false;});
- el('gpsRecenter').onclick=()=>{el('gpsFollow').checked=true;if(marker)map.setView(marker.getLatLng(),Math.max(16,map.getZoom()));};
+ map.on('dragstart',()=>{if(watch!==null)following(false);});
+ el('gpsFollow').onchange=()=>following(el('gpsFollow').checked);
+ // A zoom animation can finish after the next fix and pull the map back.
+ el('gpsRecenter').onclick=()=>{following(true);if(marker)map.setView(marker.getLatLng(),Math.max(16,map.getZoom()),{animate:false});};
  function overview(){
   if(!route)return;
   map.closePopup();
-  if(watch!==null)el('gpsFollow').checked=false;
+  if(watch!==null)following(false);
   const bounds=L.latLngBounds(route.edges.flatMap(e=>[[e.a[1],e.a[0]],[e.b[1],e.b[0]]]));
   fitView(map,bounds);
  }
  el('gpsOverview').onclick=overview;
- el('gpsStop').onclick=()=>{stop();preview(0);overview();panel.scrollTop=0;};
+ el('gpsStop').onclick=el('returnToPreview').onclick=()=>{
+  const index=currentIndex??previewIndex;
+  stop();
+  preview(index);
+  review.inspectSection(index);
+  overview();
+  panel.scrollTop=0;
+  el('gpsStart').focus({preventScroll:true});
+ };
+ el('prepareReplan').onclick=()=>{
+  if(panel.dataset.state!=='offroute'||!mayReplan()){
+   if(watch!==null && panel.dataset.state==='offroute')stale();
+   return;
+  }
+  const [longitude,latitude]=last.point;
+  stop();
+  onReplan({latitude,longitude});
+ };
  el('gpsExit').onclick=()=>el('fullscreen').click();
  document.addEventListener('fullscreenchange',availability);window.addEventListener('plannerfullscreenchange',availability);window.addEventListener('pagehide',pauseForBackground);document.addEventListener('visibilitychange',()=>{if(document.hidden)pauseForBackground();});availability();
  return {
   get available(){return !!route;},
+  refreshUnits,
   overview,
   showPreview(){
    if(watch!==null)return;

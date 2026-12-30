@@ -1,7 +1,7 @@
 import {fitView} from './planner-map.mjs';
 import {byId} from './common.mjs';
 import {caution, coverageText} from './planner-data.mjs';
-import {distanceText, timeText} from './route-progress.mjs';
+import {timeText} from './route-progress.mjs';
 import {appendTruckReview, objectiveLabels, truckReviewSummary} from './route-comparison.mjs';
 import {quantumRibbon} from './quantum-ribbon.mjs';
 import {sectionBrowser} from './planner-sections.mjs';
@@ -27,14 +27,15 @@ function breakdown(section) {
   return Object.entries({geometry:'Geometry',maneuver:'Maneuver',weather:'Weather',vehicle:'Vehicle',uncertainty:'Uncertainty'})
     .map(([key,label]) => label+' '+(section.risk_components[key] ?? '—')+'/100').join(' · ');
 }
-function weather(samples) {
+function weather(samples,units) {
   const wrap = byId('routeWeather');
   wrap.replaceChildren();
   if (!samples?.length) wrap.textContent = 'No weather estimates available.';
   for (const sample of samples ?? []) {
     const w = sample.estimate;
-    const label = w ? sample.latitude.toFixed(2)+', '+sample.longitude.toFixed(2)+' · '+w.temperature_c+'°C · '+
-      w.precipitation_mm+' mm/'+w.precipitation_period_hours+' h · wind '+w.wind_speed_ms+' m/s · valid '+new Date(w.valid_at).toLocaleString()
+    const temperature = w && (units.name === 'metric' ? w.temperature_c+'°C' : Math.round(w.temperature_c*1.8+32)+'°F');
+    const label = w ? sample.latitude.toFixed(2)+', '+sample.longitude.toFixed(2)+' · '+temperature+' · '+
+      w.precipitation_mm+' mm/'+w.precipitation_period_hours+' h · wind '+units.speed(w.wind_speed_ms)+' · valid '+new Date(w.valid_at).toLocaleString()
       : 'Weather unavailable at one corridor sample.';
     wrap.append(node('span',label));
   }
@@ -82,15 +83,16 @@ function scene(report) {
   info.append(node('h2','Your observations'),list);
 }
 
-export function plannerReview({map,layer,placePicked,showReview,showMap}) {
+export function plannerReview({map,layer,placePicked,showReview,showMap,units}) {
   const ribbons = L.featureGroup().addTo(map);
   const renderer = L.svg({padding:.5});
   const quantum = quantumRibbon();
   const browser = sectionBrowser();
   const entries = [];
-  let current = null, selectedIndex = null;
+  let current = null, currentKind = null, selectedIndex = null;
   function clear() {
     current = null;
+    currentKind = null;
     selectedIndex = null;
     browser.setSections([],false);
     entries.length = 0;
@@ -133,7 +135,11 @@ export function plannerReview({map,layer,placePicked,showReview,showMap}) {
     entry.ribbon.bringToFront();
     if (zoom) {showMap();fitView(map,entry.ribbon.getBounds());}
     if (popup) {
-      byId('gpsFollow').checked = false;
+      const follow = byId('gpsFollow');
+      if (follow.checked) {
+        follow.checked = false;
+        follow.dispatchEvent(new Event('change'));
+      }
       entry.ribbon.openPopup(position ?? entry.ribbon.getBounds().getCenter());
     }
     if (reveal) {
@@ -177,12 +183,17 @@ export function plannerReview({map,layer,placePicked,showReview,showMap}) {
     const button = node('button',(index+1)+'. '+s.instruction);
     const basis = ({weather_estimate:'Weather-informed',map_context:'Map context',illustrative_baseline:'Illustrative baseline'})[s.score_basis]
       ?? (s.evidence ?? 'Unknown basis').replaceAll('_',' ');
-    const details = [s.street || 'Unnamed connector',Number.isFinite(s.distance_m) ? distanceText(s.distance_m) : '',basis].filter(Boolean).join(' · ');
+    const details = node('small'), popupDetails = node('p');
     const score = scoreText(s.risk_score);
+    function refreshUnits() {
+      details.textContent = [s.street || 'Unnamed connector',Number.isFinite(s.distance_m) ? units.distance(s.distance_m) : '',basis].filter(Boolean).join(' · ');
+      popupDetails.textContent = details.textContent+' · '+score+' caution';
+    }
+    refreshUnits();
     button.setAttribute('aria-pressed','false');
-    card.append(node('strong',score+' caution','section-risk-score'),button,node('small',details),node('p',s.risk_reason));
+    card.append(node('strong',score+' caution','section-risk-score'),button,details,node('p',s.risk_reason));
     const popup = node('div');
-    popup.append(node('strong',button.textContent),node('p',details+' · '+score+' caution'),node('p',s.risk_reason));
+    popup.append(node('strong',button.textContent),popupDetails,node('p',s.risk_reason));
     const parts = breakdown(s);
     if (parts) {
       const detail = node('details');
@@ -193,7 +204,7 @@ export function plannerReview({map,layer,placePicked,showReview,showMap}) {
     appendTruckReview(card,popup,truck?.sections?.find(r => r.section_id === s.id));
     byId('sectionSteps').append(card);
     ribbon.bindPopup(popup,{className:'route-risk-popup',maxWidth:320,autoPanPadding:[18,22]});
-    const entry = {ribbon,card,button,weight};
+    const entry = {ribbon,card,button,weight,refreshUnits};
     entries.push(entry);
     button.onclick = () => select(entry,{zoom:true});
     ribbon.on('click',event => {
@@ -203,6 +214,7 @@ export function plannerReview({map,layer,placePicked,showReview,showMap}) {
   function draw(result,kind) {
     clear();
     current = result;
+    currentKind = kind;
     byId('analysisPanel').hidden = false;
     if (kind === 'scene') {
       scene(result);
@@ -220,14 +232,14 @@ export function plannerReview({map,layer,placePicked,showReview,showMap}) {
       byId('routeSummary').textContent = result.summary;
       const metrics = result.route_metrics;
       if (metrics) {
-        metric(distanceText(metrics.distance_m),'Distance');
+        metric(units.distance(metrics.distance_m),'Distance');
         metric('~'+timeText(metrics.estimated_seconds),'Estimated');
         metric(metrics.modeled_caution == null ? 'Unknown' : metrics.modeled_caution+'/100',coverageText(metrics));
         byId('routeSummary').prepend(node('p','Modeled caution and travel time use estimates. Live traffic is unavailable.','subtle'));
       }
       truckReviewSummary(byId('truckRouteReview'),result.truck_turn_review);
       imagery(result,false);
-      weather(result.weather);
+      weather(result.weather,units);
       for (const [key,id] of [['endpoint_guidance','endpointGuidance'],['limitations','routeLimitations']]) {
         const values = result[key] ?? [];
         byId(id).replaceChildren(...values.map(text => node('li',text)));
@@ -235,7 +247,7 @@ export function plannerReview({map,layer,placePicked,showReview,showMap}) {
       if (!result.endpoint_guidance?.length && !result.limitations?.length) byId('routeLimitations').append(node('li','No additional details supplied.'));
       const fringes = [];
       sections.forEach((section,index) => addSection(section,index,fringes,result.truck_turn_review));
-      browser.setSections(sections,mapped);
+      browser.setSections(sections,mapped,units.name);
       byId('directions').hidden = !entries.length;
       byId('ribbonSettings').hidden = !fringes.length;
       if (fringes.length) quantum.bind(result,fringes);
@@ -245,7 +257,15 @@ export function plannerReview({map,layer,placePicked,showReview,showMap}) {
   }
   return {
     clear,draw,raise:() => ribbons.bringToFront(),
+    refreshUnits() {
+      if (currentKind !== 'route') return;
+      if (current.route_metrics) byId('routeStats').querySelector('strong').textContent = units.distance(current.route_metrics.distance_m);
+      weather(current.weather,units);
+      for (const entry of entries) entry.refreshUnits();
+      browser.setSections(current.segments ?? [],current.status === 'proposal' && current.geometry_alignment?.status === 'matched',units.name);
+    },
     get current(){return current;},
+    get kind(){return currentKind;},
     get selectedIndex(){return selectedIndex;},
     browse:browser.browse,
     inspectSection:(index,options) => select(entries[index],options)

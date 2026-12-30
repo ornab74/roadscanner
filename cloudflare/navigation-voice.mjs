@@ -1,9 +1,8 @@
 import {currentWeather,weatherLocation} from './weather.mjs';
 import {startLiveNavigation} from './live-navigation.mjs';
-import {advancedText} from './public/pages/voice-guidance.mjs';
+import {advancedText,spokenDistance} from './public/pages/voice-guidance.mjs';
 import {readJSON,encryptReport,decryptReport} from './security.mjs';
 import {boundedBody} from './internal-auth.mjs';
-import {distanceText} from './public/pages/route-progress.mjs';
 
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status});};
 export const voiceStyles=Object.freeze({
@@ -11,23 +10,46 @@ export const voiceStyles=Object.freeze({
  atlas:'An original adult voice with a warm, resonant baritone character, clear American English, quiet curiosity and thoughtful, reassuring delivery. Do not imitate any real person. Use subtle breath and natural punctuation pauses; avoid theatrical delivery.',
  clear:'An original clear, composed navigation voice. Neutral American English, direct articulation, steady pace, minimal ornament. Do not imitate any real person.',
 });
+function validateCue(body){
+ if(!body||Array.isArray(body)||!['preview','summary','turn','arrival','approach'].includes(body.cue)||
+    typeof body.preset!=='string'||!Object.hasOwn(voiceStyles,body.preset)||
+    (Object.hasOwn(body,'units')&&!['imperial','metric'].includes(body.units)))fail('invalid_voice_request');
+ const fields=['cue','preset','units'];
+ if(body.cue!=='preview'){
+  if(!Number.isSafeInteger(body.report_id)||body.report_id<1)fail('invalid_voice_request');
+  fields.push('report_id');
+ }
+ if(body.cue==='turn'||body.cue==='approach'){
+  if(!Number.isFinite(body.distance_m)||body.distance_m<0||body.distance_m>1000000)fail('invalid_voice_request');
+  fields.push('distance_m');
+ }
+ if(body.cue==='turn'){
+  if(!Number.isInteger(body.section_index)||body.section_index<0)fail('invalid_voice_request');
+  fields.push('section_index');
+ }
+ if(Object.keys(body).some(k=>!fields.includes(k)))fail('invalid_voice_request');
+}
 export function voiceText(body,report){
- if(!body||Array.isArray(body)||Object.keys(body).some(k=>!['cue','preset','report_id','section_index','distance_m'].includes(k))||!['preview','summary','turn','arrival','approach'].includes(body.cue)||!Object.hasOwn(voiceStyles,body.preset))fail('invalid_voice_request');
+ validateCue(body);
+ return formatCue(body,report);
+}
+function formatCue(body,report){
  if(body.cue==='preview'){
-  if(Object.keys(body).some(k=>!['cue','preset'].includes(k)))fail('invalid_voice_request');
   if(body.preset==='advanced')return advancedText(body);
   return 'Hello. I’m Atlas, your AI-generated route voice. When you’re ready, we’ll look at the journey ahead… one clear step at a time.';
  }
- if(!Number.isSafeInteger(body.report_id)||body.report_id<1)fail('invalid_voice_request');
  if(!report||report.status!=='proposal'||report.geometry_alignment?.status!=='matched'||!Array.isArray(report.segments)||!report.segments.length)fail('voice_route_unavailable',409);
  if(body.preset==='advanced'&&['summary','arrival'].includes(body.cue))return advancedText(body,report.segments);
  if(body.cue==='summary')return ('Route overview. '+String(report.summary??'Review the proposed route before travel.')).slice(0,1200);
- if(body.cue==='approach'){if(!Number.isFinite(body.distance_m)||body.distance_m<0||body.distance_m>1000000)fail('invalid_voice_request');if(body.preset==='advanced')return advancedText(body,report.segments);return 'In '+distanceText(body.distance_m).replace(' mi',' miles').replace(' ft',' feet')+', approach the proposed destination and confirm its entrance.';}
+ if(body.cue==='approach'){
+  if(body.preset==='advanced')return advancedText(body,report.segments);
+  return 'In '+spokenDistance(body.distance_m,body.units)+', approach the proposed destination and confirm its entrance.';
+ }
  if(body.cue==='arrival')return 'You’re near the proposed destination. Please confirm the actual entrance before continuing.';
- if(!Number.isInteger(body.section_index)||body.section_index<0||body.section_index>=report.segments.length||!Number.isFinite(body.distance_m)||body.distance_m<0||body.distance_m>1000000)fail('invalid_voice_request');
+ if(body.section_index>=report.segments.length)fail('invalid_voice_request');
  const instruction=report.segments[body.section_index]?.instruction;if(typeof instruction!=='string'||!instruction.trim())fail('voice_route_unavailable',409);
  if(body.preset==='advanced')return advancedText(body,report.segments);
- const distance=distanceText(body.distance_m).replace(' mi',' miles').replace(' ft',' feet');
+ const distance=spokenDistance(body.distance_m,body.units);
  return ((body.distance_m<25?'Proposed maneuver now. ':'In '+distance+', ')+instruction).slice(0,600);
 }
 async function preferences(request,env,helpers,user){
@@ -77,17 +99,13 @@ export async function navigationVoiceRoutes(request,env,helpers,fetcher=fetch){
  if(!enabled)fail('voice_not_configured',503);
  const body=await readJSON(request,2048);
  // Validate syntax before touching a report. The preview is a fixed server script.
- if(!body||!['preview','summary','turn','arrival','approach'].includes(body.cue)||!Object.hasOwn(voiceStyles,body.preset??''))fail('invalid_voice_request');
+ validateCue(body);
  await helpers.limit(env,'voice-minute:'+p.user_id,12,60);
  await helpers.limit(env,'voice-hour:'+p.user_id,env.SITE_SETTINGS?.voice_user_hour??120,3600);
  await helpers.limit(env,'voice-global-hour',600,3600);
  await helpers.limit(env,'voice-global-day',2000,86400);
- let report=null;
- if(body.cue!=='preview'){
-  if(!Number.isSafeInteger(body.report_id)||body.report_id<1)fail('invalid_voice_request');
-  report=await helpers.loadRoute(p.user_id,body.report_id);
- }
- const text=voiceText(body,report).replace(/[\u0000-\u001f\u007f]/g,' ');
+ const report=body.cue==='preview'?null:await helpers.loadRoute(p.user_id,body.report_id);
+ const text=formatCue(body,report).replace(/[\u0000-\u001f\u007f]/g,' ');
  const turn=['turn','arrival','approach'].includes(body.cue);
  const instructions=voiceStyles[body.preset]+(turn?' This is a short proposed navigation cue. Speak promptly and distinctly. Never add fillers, hesitation sounds, commentary, new directions or dramatic pauses. Preserve numbers and road names exactly.':' Use relaxed conversational phrasing, gentle sentence pauses and a slightly reflective cadence. Natural breathing is welcome, but do not add words, factual claims or personal identity. Preserve the supplied meaning.');
  try{

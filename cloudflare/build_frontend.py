@@ -205,7 +205,7 @@ for page in ('login','register'):
 
 # Single-page visual route workspace; account navigation remains shared.
 planner=BeautifulSoup((ROOT/'cloudflare/frontend/planner.html').read_text(),'html.parser')
-for placeholder in planner.select('[data-icon]'):
+for placeholder in planner.find_all(attrs={'data-icon':True}):  # Include reusable <template> contents.
     name=placeholder['data-icon']
     placeholder.replace_with(fragment(f'<svg class="icon" aria-hidden="true"><use href="/images/tools.svg#{name}"></use></svg>').svg)
 (PAGES/'quick-start.css').write_text((ROOT/'cloudflare/frontend/quick-start.css').read_text())

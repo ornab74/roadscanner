@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {navigationVoice} from '../cloudflare/public/pages/navigation-voice.mjs';
 
-async function fixture(post,SpeechRecognition,settings=null){
+async function fixture(post,SpeechRecognition,settings=null,getUnits){
  const saved=Object.fromEntries(['document','window','fetch','Audio','SpeechSynthesisUtterance'].map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]));
  const nodes=new Map(),audio=[],device=[];
  const node=id=>{if(!nodes.has(id))nodes.set(id,{value:id==='gpsVoiceMode'?'gpt':'atlas',checked:true,setAttribute(){},disabled:false,textContent:'',querySelector:()=>({disabled:false})});return nodes.get(id);};
@@ -13,15 +13,29 @@ async function fixture(post,SpeechRecognition,settings=null){
  globalThis.fetch=async(path,options={})=>{
   if(path==='/api/route/voice/settings')return Response.json({settings});
   if(path==='/api/home/csrf')return Response.json({csrf_token:'fixture'});
-  if(options.method==='POST'){requests++;return post();}
+  if(options.method==='POST'){requests++;return post(JSON.parse(options.body));}
   return Response.json({enabled:true});
  };
- const speaker=navigationVoice({isActive:()=>!settings,isFullscreen:()=>true,onSettingsChange(){}});speaker.setRoute({report_id:12,summary:'Fixture'});
+ const speaker=navigationVoice({getUnits,isActive:()=>!settings,isFullscreen:()=>true,onSettingsChange(){}});speaker.setRoute({report_id:12,summary:'Fixture'});
  await new Promise(resolve=>setImmediate(resolve));
  return {speaker,audio,device,node,requests:()=>requests,close(){speaker.stop();for(const [key,descriptor] of Object.entries(saved)){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];}}};
 }
 const clip=()=>new Response(new Uint8Array([73,68,51]),{headers:{'Content-Type':'audio/mpeg'}});
 const cue={cue:'turn',section_index:1,distance_m:100,text:'Proposed left turn.',max_age_ms:1000};
+test('unit selection applies to the next voice request without sending a text field',async()=>{
+ const calls=[];
+ let units='imperial';
+ const f=await fixture(body=>{calls.push(body);return clip();},null,null,()=>units);
+ try{
+  await f.speaker.speak(cue);
+  units='metric';
+  f.speaker.stopPlayback();
+  assert.equal(calls.length,1);
+  await f.speaker.speak(cue);
+  assert.deepEqual(calls[0],{cue:'turn',preset:'atlas',section_index:1,report_id:12,distance_m:100});
+  assert.deepEqual(calls[1],{...calls[0],units:'metric'});
+ }finally{f.close();}
+});
 test('late cloud cues are discarded instead of speaking obsolete turn distances',async()=>{
  const now=Date.now;let time=0;Date.now=()=>time;
  const f=await fixture(()=>{time=2000;return clip();});

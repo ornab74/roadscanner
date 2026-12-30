@@ -323,15 +323,25 @@ Start at [Home](/home), create an account if registration is open, and sign in. 
 
 Open [Settings → Garage](/settings/user#garage) and add a vehicle. Choose its actual vehicle type explicitly. A motorcycle should be saved as `motorcycle`, an articulated truck as `truck`, and an airplane as `aircraft`. The make or model text does not silently override the type. This matters because the type selects the appropriate workspace, advisory language, specifications, and transparent map icon. The garage highlights the known Kawasaki Z125/type mismatch and offers a correction that you must choose yourself.
 
-Open [Route](/dashboard) to plan a journey. Type latitude and longitude separated by a comma, search for an address and select a result, or use the pin button to choose a point on the map. **Use my location** sets A after you grant permission. Drag either pin to refine the entrance. Switch between Streets, Night and Satellite from **Layers**. Radar is optional. Satellite images cannot confirm legal access to a driveway or loading bay.
+Open [Route](/dashboard) to plan a journey. Enter latitude and longitude separated by a comma, or search for an address and select a result. **Use my location** sets A after you grant permission.
 
-Choose driving or walking and a preference. For driving, **Vehicle & notes** lets you select a saved road vehicle. Use **Entrances & images** to inspect either pin, attach up to two map views or images, or preview the automatic map atlas without spending a scan.
+To place a pin, select its pin button and tap the map. For more precision, move the map under the center target, then choose **Set A here** or **Set B here**. With a keyboard, use the arrow keys to move the map, Enter to confirm and Escape to cancel. Drag either pin to refine the entrance.
+
+Use **Layers** to switch between Streets, Night and Satellite or turn on radar. Satellite images cannot confirm legal access to a driveway or loading bay. Under **Route units**, choose miles and mph or kilometers and km/h. The same control appears in **Guidance settings**. The browser remembers your choice when local storage is available.
+
+Choose driving or walking and a preference. For driving, **Vehicle & notes** lets you select a saved road vehicle. The character count includes pin details and image captions.
+
+Use **Entrances & images** to inspect either pin, attach up to two map views or images, or preview the automatic map atlas without spending a scan. Select a thumbnail to zoom or remove that image. **Undo removal** restores the last removed image or group until the next attachment change. For map captures, **Show on map** returns to the captured view and keeps your current pins. If **Check pins** appears, review the images for old pin positions before sending them.
 
 Confirm both endpoints before selecting **Plan route**. The application captures a street overview, requests endpoint and corridor images, and tries to align the model proposal with mapped road shapes. **Compare routes** requests up to four proposals for time, turns, modeled caution and fuel. Multiple requests can return the same path. Each admitted free attempt counts. Once billable work begins, a paid attempt uses one credit even if the result asks for more context.
 
 Use [Scene scan](/dashboard#scene) to assess your own observations. Set the observation point at A and enter a destination name or address at B. Choose a vehicle type and model and add at least one observation. Use **Quick add** to select common conditions, or type your own details. Tap a selected condition again to remove it. **Clear** resets the observations and **Undo clear** restores them until your next observation edit. Blank conditions are recorded as unknown. The assessment uses the details you provide.
 
-If an analysis is interrupted, **Check pending scan** reuses its original request identifier. If the server never received the request, the retry can start the analysis. Check [History](/dashboard#reports) before sending a new one. You can filter the last 100 saved results from the past 90 days by route or scene. Opening a report replaces the editor inputs and clears attached images.
+Route and Scene scan each keep a separate draft in this tab. When you first switch, the second draft starts with the same two locations. After that, each keeps its own pins and inputs. **New** starts a fresh draft. **Undo** restores the last draft you replaced. Reloading or leaving the page clears unsaved drafts, including images.
+
+If an analysis is interrupted, **Check pending scan** reuses its original request identifier. If the server never received the request, the retry can start the analysis. Check [History](/dashboard#reports) before sending a new one.
+
+History lists up to 100 saved results from the past 90 days. Filter by route or scene, or search by report number or date. Opening a report uses no scans and keeps your draft intact. **Back to history** returns to the same list. Choose **Edit copy** to use a saved result as a starting point. The original report stays unchanged.
 
 For an aircraft, use [Aircraft briefing](/aircraft). Select a saved aircraft profile, provide the airport codes and coordinates, enter the scenario altitude and usable fuel, then refresh the evidence. Airport codes and map coordinates are separate user inputs; the application does not verify that they refer to the same airport. Review traffic availability, airport observations and forecasts, pressure-level winds, and the explicit fuel assumptions. An optional AI review explains the supplied evidence; it does not authorize a flight.
 
@@ -396,6 +406,10 @@ A marker with an `A` badge identifies the selected start point. It is a preview 
 Choose **Browse** in a route review to find a street, a turn or a modeled caution level. The colored strip shows mapped sections in order from the start to the destination. Select a section to highlight its line and read the details.
 
 Select **Guidance** on a matched proposal to preview the selected section in full screen. The arrows step through the proposal. Tap the section number between them to jump to another turn. Preview does not request device location. Read the limitations and verify the proposed turns before traveling. Use **Start guidance** to begin GPS tracking. The app pauses turn cues if the signal becomes stale, accuracy is low or your position leaves the proposed route. Tracking stops on exit, when you leave the app, when you press **Stop**, or when the route changes.
+
+Dragging the map or choosing **Overview** pauses automatic centering. **Recenter** resumes following your GPS position. When GPS is paused or unavailable, choose **Return to preview** to browse the sections without tracking.
+
+If you leave the proposed route, stop somewhere safe before replanning. With a recent, accurate GPS fix, **Start a new draft here** stops tracking and uses that position as A. It keeps the destination and travel preferences and leaves out earlier notes and images. Review both pins before choosing **Plan route**. Preparing the draft uses no scans.
 
 Open **Guidance settings** next to the GPS status to adjust voice and display controls. Narrow screens open in compact view. **Keep awake** requests a screen wake lock during guidance. Battery settings may override it. **Float** opens a separate directions window on browsers supporting Document Picture-in-Picture. Keep the planner visible even when using Float. After locking the screen or switching apps, return to fullscreen and tap **Resume GPS** (or **Start guidance** if fullscreen closed first) when safe. Installing the web app does not enable background GPS.
 

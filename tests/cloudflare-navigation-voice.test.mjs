@@ -24,6 +24,21 @@ test('voice authentication, quotas, missing reports and provider failures do not
 
 import {advancedText,guidanceStage,tripStatus,voiceCommand} from '../cloudflare/public/pages/voice-guidance.mjs';
 
+test('metric voice cues use validated units and the original distance in meters',async()=>{
+ const cue={cue:'turn',preset:'atlas',section_index:0,distance_m:350,report_id:12,units:'metric'};
+ assert.match(voiceText(cue,report),/350 meters, Turn left/);
+ assert.match(voiceText({cue:'preview',preset:'advanced',units:'metric'}),/800 meters.*90 meters/);
+ assert.match(voiceText({cue:'approach',preset:'advanced',units:'metric',report_id:12,distance_m:1000},report),/one kilometer/);
+ assert.match(tripStatus({remaining:1200},10,'metric'),/1\.2 kilometers/);
+ let requests=0;
+ const counted=async()=>{requests++;};
+ for (const units of [null,1,['metric'],'miles','metric extra']) {
+  await assert.rejects(navigationVoiceRoutes(request({...cue,units}),{OPENAI_API_KEY:'fixture'},
+   {...helpers,limit:counted,loadRoute:counted},counted),/invalid_voice_request/);
+ }
+ assert.equal(requests,0);
+});
+
 test('advanced guidance previews closely spaced turns and shortens urgent cues',()=>{
  const segments=[
   {street:'Maple Road',instruction:'Continue on Maple Road.'},
@@ -34,6 +49,7 @@ test('advanced guidance previews closely spaced turns and shortens urgent cues',
  const text=voiceText(cue,{...report,segments});
  assert.equal(text,advancedText(cue,segments));
  assert.match(text,/Maple Road.*Oak Street.*Then.*Pine Avenue/);
+ assert.match(voiceText({...cue,units:'metric'},{...report,segments}),/350 meters.*Oak Street.*111 meters.*Pine Avenue/);
  assert.doesNotMatch(advancedText({...cue,distance_m:20},segments),/Pine Avenue/);
  assert.equal(guidanceStage(500,30),1);
  assert.equal(guidanceStage(500,5),0);
@@ -101,5 +117,7 @@ test('navigation weather uses a rounded area and reports the actual forecast tim
    next_6_hours:{summary:{symbol_code:'rain_day'},details:{precipitation_amount:3}}
   }}]}});
  });
- assert.match(localForecast(await response.json()),/rain, 50 degrees Fahrenheit.*11 miles per hour.*3 millimeters.*six hours/);
+ const forecast=await response.json();
+ assert.match(localForecast(forecast),/rain, 50 degrees Fahrenheit.*11 miles per hour.*3 millimeters.*six hours/);
+ assert.match(localForecast(forecast,'metric'),/rain, 10 degrees Celsius.*18 kilometers per hour/);
 });

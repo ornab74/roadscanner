@@ -4,7 +4,7 @@ import {distanceText} from './route-progress.mjs';
 
 const labels = {lower:'Lower', moderate:'Moderate', elevated:'Elevated', unknown:'Unscored'};
 
-export function sectionProfile(sections) {
+export function sectionProfile(sections,units='imperial') {
   const counts = {lower:0, moderate:0, elevated:0, unknown:0};
   const items = sections.map((section,index) => {
     const {level,color} = caution(section.risk_score);
@@ -13,7 +13,7 @@ export function sectionProfile(sections) {
     const score = level === 'unknown' ? labels.unknown : labels[level]+' · '+section.risk_score+'/100';
     const instruction = section.instruction || 'Review this section';
     const street = section.street ?? '';
-    const detail = [street,length && distanceText(length)].filter(Boolean).join(' · ');
+    const detail = [street,length && distanceText(length,units)].filter(Boolean).join(' · ');
     const search = [index+1,street,instruction].join(' ').toLowerCase();
     return {index,level,color,length,score,instruction,detail,search};
   });
@@ -40,9 +40,9 @@ export function sectionBrowser() {
   const filter = byId('sectionFilter'), list = byId('sectionList');
   let profile = null;
 
-  function setSections(sections,matched) {
+  function setSections(sections,matched,units) {
     dialog.close();
-    profile = sectionProfile(sections);
+    profile = sectionProfile(sections,units);
     open.hidden = !sections.length;
     strip.replaceChildren();
     list.replaceChildren();

@@ -17,12 +17,15 @@ The dashboard combines three views in one map workspace.
 - **Scene scan** (`/dashboard#scene`) assesses supplied observations with an
   available model. A destination name and one observed condition are enough
   once the observation point is set.
-- **History** (`/dashboard#reports`) filters up to 100 recent reports.
-  Opening one replaces the current inputs and clears attached images.
+- **History** (`/dashboard#reports`) searches up to 100 recent reports by
+  type, date or number. Opening a saved report preserves the route and scene
+  drafts. Each draft and its single undo snapshot live only in page memory.
 
-The Layers menu offers streets, night view, satellite imagery and RainViewer
-radar. A matched proposal supports a full-screen, location-free preview.
-GPS tracking requires a separate user action and pauses on backgrounding.
+The Layers menu offers streets, night view, satellite imagery, RainViewer
+radar and a choice of miles or kilometers. The browser saves only the explicit
+unit setting in local storage. A matched proposal supports a full-screen,
+location-free preview. GPS tracking requires a separate user action and pauses
+on backgrounding. Off-route recovery stops GPS and creates an unsubmitted draft.
 Always verify turns, restrictions and access independently. Cloudflare
 inference credits are not used.
 
@@ -56,6 +59,7 @@ Playwright and Chromium, run
 python -m pip install playwright
 python -m playwright install chromium
 python tests/browser/planner.py
+python tests/browser/workspaces.py
 python tests/browser/pages.py
 ```
 

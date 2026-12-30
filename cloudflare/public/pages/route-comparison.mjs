@@ -1,6 +1,6 @@
 import {VEHICLE_FIELDS} from './vehicle-guidance.mjs';
 import {coverageText} from './planner-data.mjs';
-import {timeText,distanceText} from './route-progress.mjs';
+import {timeText} from './route-progress.mjs';
 
 export const objectiveLabels = {
   fastest:'Fastest estimate',simplest:'Simplest maneuvers',caution:'Lowest modeled caution',
@@ -44,7 +44,7 @@ function node(tag,text,className) {
   return element;
 }
 
-export function routeComparison(host,onSelect) {
+export function routeComparison(host,onSelect,units) {
   let results = [], selected = null, message = '';
   const heading = node('div',undefined,'comparison-heading');
   const title = node('strong');
@@ -54,7 +54,7 @@ export function routeComparison(host,onSelect) {
   const grid = node('div',undefined,'comparison-grid');
   const assumptions = node('details',undefined,'comparison-assumptions');
   assumptions.append(node('summary','About these estimates'),node('p',
-    'These estimates compare only the generated routes. Speeds use road classes. Traffic, posted speeds, grades and restrictions are unverified. Caution rankings require at least 95% of a route to be scored. Fuel ranking uses distance and road type. Add baseline MPG in Garage to estimate gallons.'));
+    'These estimates compare only the generated routes. Speeds use road classes. Traffic, posted speeds, grades and restrictions are unverified. Caution rankings require at least 95% of a route to be scored. Fuel ranking uses distance and road type. Add baseline MPG in Garage to estimate fuel use.'));
   heading.append(title,note,selectors);
   host.replaceChildren(heading,grid,assumptions);
 
@@ -64,6 +64,14 @@ export function routeComparison(host,onSelect) {
       card.setAttribute('aria-pressed',String(entries[i] === entry));
     }
     onSelect(entry.result,entries.map(e => e.result));
+  }
+  function metricsText(m) {
+    const metrics = ['~'+timeText(m.estimated_seconds),units.distance(m.distance_m),m.maneuvers+(m.maneuvers === 1 ? ' maneuver' : ' maneuvers')];
+    if (Number.isFinite(m.fuel_gallons)) {
+      const fuel = units.name === 'metric' ? (m.fuel_gallons*3.785411784).toFixed(2)+' L' : m.fuel_gallons.toFixed(2)+' US gal';
+      metrics.push('~'+fuel);
+    }
+    return metrics.join(' · ');
   }
   function draw() {
     host.hidden = !message && !results.length;
@@ -98,10 +106,8 @@ export function routeComparison(host,onSelect) {
       const name = entry.objectives.map(o => shortLabels[o] ?? o).join(' + ');
       const caption = n === 1 && entry.objectives.length > 1 ? 'Same path for '+entry.objectives.length+' preferences' :
         'Route '+(i+1)+' · '+name;
-      const metrics = ['~'+timeText(m.estimated_seconds),distanceText(m.distance_m),m.maneuvers+(m.maneuvers === 1 ? ' maneuver' : ' maneuvers')];
-      if (Number.isFinite(m.fuel_gallons)) metrics.push('~'+m.fuel_gallons.toFixed(2)+' US gal');
       const score = Number.isFinite(m.modeled_caution) ? m.modeled_caution+'/100' : 'unknown';
-      button.append(node('strong',caption),node('span',metrics.join(' · ')),node('small','Caution '+score+' · '+coverageText(m)));
+      button.append(node('strong',caption),node('span',metricsText(m),'comparison-metrics'),node('small','Caution '+score+' · '+coverageText(m)));
       const wins = highlights.get(entry);
       if (wins.length) button.append(node('span',wins.join(' · '),'comparison-wins'));
       button.onclick = () => select(entry,entries);
@@ -121,6 +127,19 @@ export function routeComparison(host,onSelect) {
     add(result) {results.push(result);draw();},
     progress(text) {message = text;note.textContent = text;},
     clear() {reset('');},
+    refreshUnits() {
+      for (const [i,entry] of comparisonEntries(results).entries()) {
+        grid.children[i].querySelector('.comparison-metrics').textContent = metricsText(entry.result.route_metrics);
+      }
+    },
+    snapshot() {return host.hidden ? null : {results:[...results],selected,message,open:assumptions.open};},
+    restore(state) {
+      results = [...state.results];
+      selected = state.selected;
+      message = state.message;
+      assumptions.open = state.open;
+      draw();
+    },
     get results() {return results;}
   };
 }

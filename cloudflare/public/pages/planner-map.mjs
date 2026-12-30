@@ -45,11 +45,17 @@ export async function readContextImage(file) {
   return jpeg(canvas, .8);
 }
 
-export function plannerMap() {
+export function plannerMap(units) {
   const container = byId('locationMap');
   const map = L.map(container, {preferCanvas:true, zoomControl:false, worldCopyJump:true, minZoom:2}).setView([40.758,-73.9855],13);
   L.control.zoom({position:'topright'}).addTo(map);
-  L.control.scale({maxWidth:110}).addTo(map);
+  let scaleControl;
+  function refreshUnits() {
+    const metric = units.name === 'metric';
+    scaleControl?.remove();
+    scaleControl = L.control.scale({maxWidth:110,metric,imperial:!metric}).addTo(map);
+  }
+  refreshUnits();
   const warning = byId('mapWarning');
   let base, style, capturing = false;
   const layerNames = ['street','night','satellite'];
@@ -60,6 +66,9 @@ export function plannerMap() {
   }
   layerButton.onclick = () => layers(byId('layerOptions').hidden);
   document.addEventListener('click', event => {
+    if (!event.target.closest('.map-toolbar')) layers(false);
+  });
+  document.addEventListener('focusin', event => {
     if (!event.target.closest('.map-toolbar')) layers(false);
   });
   document.addEventListener('keydown', event => {
@@ -174,5 +183,5 @@ export function plannerMap() {
       for (const button of controls) button.disabled = false;
     }
   }
-  return {map, layer, layers, capture};
+  return {map, layer, layers, capture, refreshUnits, get style(){return style;}};
 }

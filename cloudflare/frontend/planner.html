@@ -30,9 +30,18 @@
           <button id="stopComparison" hidden>Stop after current requests</button>
           <button id="dismissStatus" hidden aria-label="Dismiss message"><i data-icon="close"></i></button>
         </div>
+        <div id="draftRecovery" class="row-title" hidden>
+          <span id="draftNotice"></span>
+          <button id="restoreDraft" class="link-button"><i data-icon="undo"></i>Undo</button>
+          <button id="forgetDraft" class="link-button" aria-label="Discard previous draft" title="Discard previous draft"><i data-icon="close"></i></button>
+        </div>
         <button id="reopenReview" hidden><i data-icon="back"></i>Return to review</button>
         <div id="editor">
-          <div class="row-title"><h1 id="editorTitle">Plan a route</h1><button id="openQuickStart" class="link-button"><i data-icon="help"></i>Quick start</button></div>
+          <div class="row-title editor-heading">
+            <h1 id="editorTitle">Plan a route</h1>
+            <button id="newDraft" class="link-button" hidden><i data-icon="plus"></i>New</button>
+            <button id="openQuickStart" class="link-button" title="Quick start" aria-label="Quick start"><i data-icon="help"></i><span>Quick start</span></button>
+          </div>
           <fieldset id="journeyInputs" disabled>
             <div class="endpoints">
               <div class="endpoint">
@@ -73,17 +82,27 @@
                     <label for="routeVehicle">Garage vehicle<select id="routeVehicle"><option value="">Generic road profile</option></select></label>
                     <div id="routeVehiclePreview" class="route-vehicle-preview"></div>
                     <p class="subtle">Verify restrictions and clearance independently. <a href="/settings/user#garage">Manage garage</a></p>
-                    <label for="routeNotes">Preferences and access details<textarea id="routeNotes" maxlength="1200" rows="3" placeholder="Entrance, unit, accessibility needs or preferences"></textarea></label>
+                    <label for="routeNotes">Preferences and access details<textarea id="routeNotes" aria-describedby="notesBudget" maxlength="1200" rows="3" placeholder="Entrance, unit, accessibility needs or preferences"></textarea></label>
+                    <p id="notesBudget" class="subtle"></p>
                   </div>
                 </details>
                 <details id="endpointVision">
                   <summary><i data-icon="photo"></i>Entrances &amp; images <span id="imageCount">0 / 2</span></summary>
                   <div class="option-body">
-                    <p class="subtle">Zoom in to inspect a pin. Capture the map or upload a directory or site plan. Confirm access on site.</p>
+                    <p class="subtle">Inspect a pin, capture a map view or upload a site plan. Choose up to two PNG or JPEG images, 10 MB each.</p>
                     <div class="button-row"><button id="inspectStartAccess">Inspect start</button><button id="inspectEndAccess">Inspect destination</button></div>
                     <div class="button-row"><button id="captureEndpoint">Capture view</button><label class="upload-label">Upload images<input accept="image/png,image/jpeg" id="contextImages" multiple type="file"></label></div>
                     <div class="image-previews" id="imagePreviews"></div>
-                    <button id="clearImages" hidden>Clear images</button>
+                    <template id="attachmentCard">
+                      <button type="button" aria-haspopup="dialog" aria-controls="imageDialog">
+                        <img alt=""><span></span><i data-icon="expand"></i>
+                      </button>
+                    </template>
+                    <p id="imageWarning" class="subtle" hidden>Pins have changed since capture. Check the map images before planning.</p>
+                    <div id="imageActions" class="row-title" hidden>
+                      <button id="clearImages" class="link-button" hidden>Clear images</button>
+                      <button id="undoRemove" class="link-button" hidden><i data-icon="undo"></i>Undo removal</button>
+                    </div>
                     <button id="prepareAtlas">Preview map atlas · no credit</button>
                   </div>
                 </details>
@@ -119,7 +138,7 @@
               <label>Road type<input id="road_type" maxlength="96" list="roadChoices" placeholder="City street, highway, unpaved…"></label>
               <datalist id="roadChoices"><option>City street</option><option>Highway</option><option>Rural road</option><option>Unpaved</option></datalist>
               <label>Obstacles<textarea id="obstacles" rows="2" maxlength="512" placeholder="Construction, debris, standing water…"></textarea></label>
-              <details><summary>Additional observations</summary><label>Notes and sources<textarea id="sensor_notes" maxlength="1000" rows="3"></textarea></label></details>
+              <details id="extraObservations"><summary>Additional observations</summary><label>Notes and sources<textarea id="sensor_notes" maxlength="1000" rows="3"></textarea></label></details>
               <p class="subtle" id="sceneDisclosure">The selected model receives your location, destination and observations. Blank fields are unknown. This is a model estimate, not live sensing.</p>
             </section>
           </fieldset>
@@ -137,14 +156,30 @@
             </details>
           </div>
         </div>
-        <section id="historyPanel" hidden>
-          <div class="row-title"><h1>Saved reports</h1><button class="link-button" id="refreshReports">Refresh</button></div>
-          <p class="subtle">Up to 100 reports from the last 90 days. Opening a report replaces your draft and clears added images.</p>
-          <label for="reportFilter">Show<select id="reportFilter"><option value="">All reports</option><option value="route">Routes</option><option value="scan">Scenes</option></select></label>
-          <div id="savedReports"></div>
+        <section id="historyPanel" hidden aria-labelledby="historyTitle">
+          <div class="row-title"><h1 id="historyTitle">Saved reports</h1><button class="link-button" id="refreshReports"><i data-icon="history"></i>Refresh</button></div>
+          <p class="subtle">Up to 100 reports from the last 90 days. Opening one uses no scans.</p>
+          <button id="resumeWorkspace" hidden><i data-icon="back"></i><span></span></button>
+          <div class="report-filters">
+            <input id="reportSearch" aria-label="Find a report by number or date" placeholder="Report # or date" type="search" autocomplete="off">
+            <select id="reportFilter" aria-label="Report type"><option value="">All reports</option><option value="route">Routes</option><option value="scan">Scenes</option></select>
+          </div>
+          <div class="row-title report-count">
+            <p id="reportCount" role="status"></p>
+            <button class="link-button" id="resetReports" hidden>Clear filters</button>
+          </div>
+          <div id="savedReports">Loading reports…</div>
+          <template id="reportRow">
+            <button type="button">
+              <span class="report-icon"><i data-icon="route"></i></span>
+              <span><strong></strong><time></time></span>
+              <i data-icon="arrow"></i>
+            </button>
+          </template>
           <button id="moreReports" hidden>Show more</button>
         </section>
         <section id="review" hidden>
+          <button id="backToReports" class="link-button" hidden><i data-icon="back"></i>Back to history</button>
           <div class="row-title">
             <button id="closeAnalysis" class="link-button"><i data-icon="back"></i>Edit journey</button>
             <button id="showGuidance" hidden><i data-icon="navigate"></i>Guidance</button>
@@ -208,6 +243,12 @@
         <button id="fullscreen" title="Full screen" aria-label="Full screen"><i data-icon="expand"></i></button>
         <div id="layerOptions" hidden>
           <div class="button-row"><button aria-pressed="true" id="streetLayer">Streets</button><button aria-pressed="false" id="nightLayer">Night</button><button aria-pressed="false" id="satelliteLayer">Satellite</button></div>
+          <label class="route-units">Route units
+            <select id="mapUnits">
+              <option value="imperial">Miles · mph</option>
+              <option value="metric">Kilometers · km/h</option>
+            </select>
+          </label>
           <label class="radar-switch"><input id="radarToggle" type="checkbox"> RainViewer radar</label>
           <div class="radar-controls">
 <div hidden="" id="radarTimeline">
@@ -221,7 +262,12 @@
         </div>
       </div>
       <div id="mapWarning" hidden><span role="status">Some map tiles are unavailable.</span><button id="retryTiles">Retry</button></div>
-      <div id="pickHint" hidden><span id="pickText"></span><button id="cancelPick">Cancel</button></div>
+      <div id="pickTarget" aria-hidden="true" hidden><i data-icon="locate"></i></div>
+      <div id="pickHint" hidden>
+        <span id="pickText" role="status"></span>
+        <button type="button" class="primary-action" id="setCenter"></button>
+        <button type="button" id="cancelPick">Cancel</button>
+      </div>
       <output id="mapCenter" aria-live="off"></output>
       <button id="exitMap" aria-label="Back to planner" title="Back to planner" hidden><i data-icon="back"></i><span>Back to planner</span></button>
       <section aria-label="Full-screen GPS guidance" class="gps-guide" data-state="ready" hidden="" id="gpsGuide">
@@ -240,6 +286,11 @@
 <div class="maneuver-copy"><span class="planner-kicker"><span id="gpsCueTitle">NEXT PROPOSED MANEUVER</span></span><strong class="nav-turn-distance" id="gpsTurnDistance">—</strong>
 <p aria-live="polite" class="gps-instruction" id="gpsInstruction">Load a route proposal, then start guidance.</p>
 <p class="nav-road-name" id="gpsRoadName"></p></div></div>
+<div id="routeRecovery" hidden>
+  <button id="prepareReplan" type="button"><i data-icon="locate"></i>Start a new draft here</button>
+  <p class="subtle">Stops GPS and keeps your destination. No scan used.</p>
+</div>
+<button type="button" id="returnToPreview" hidden><i data-icon="back"></i>Return to preview</button>
 <div class="nav-then" id="gpsThen">Upcoming section appears when GPS is tracking.</div>
 <div class="nav-secondary"><span>Time to maneuver <strong id="gpsTurnTime">—</strong></span><span>Accuracy <strong id="gpsAccuracy">—</strong></span><label><input checked="" id="gpsFollow" type="checkbox"/> Follow</label></div>
 <p class="subtle nav-current" id="gpsCurrent"></p>
@@ -257,6 +308,26 @@
 <p class="nav-note">Unverified route · Follow posted signs</p></section>
     </section>
   </div>
+  <dialog class="planner-dialog" id="imageDialog" aria-labelledby="imageHeading">
+    <form method="dialog" class="dialog-head">
+      <h2 id="imageHeading" aria-live="polite">Image preview</h2>
+      <button aria-label="Close image" autofocus><i data-icon="close"></i></button>
+    </form>
+    <div id="imageCanvas" tabindex="0" role="region" aria-label="Image preview">
+      <img id="imageDetail" alt="">
+    </div>
+    <div class="attachment-tools">
+      <div class="row-title">
+        <button type="button" id="previousImage" aria-label="Previous image"><i data-icon="back"></i></button>
+        <button type="button" id="zoomImage" aria-pressed="false"><i data-icon="search"></i><span>Zoom in</span></button>
+        <button type="button" id="nextImage" aria-label="Next image"><i data-icon="arrow"></i></button>
+      </div>
+      <div class="row-title">
+        <button type="button" id="locateImage" class="link-button"><i data-icon="locate"></i>Show on map</button>
+        <button type="button" id="removeImage" class="link-button"><i data-icon="trash"></i>Remove image</button>
+      </div>
+    </div>
+  </dialog>
   <dialog class="planner-dialog" id="guidanceSettings" aria-labelledby="guidanceSettingsTitle">
     <form method="dialog" class="dialog-head">
       <h2 id="guidanceSettingsTitle">Guidance settings</h2>
@@ -269,6 +340,12 @@
         <button hidden id="gpsFloat" type="button">Float</button>
       </div>
       <p id="gpsDisplayNote" role="status">Keep the planner visible. Screen lock pauses GPS.</p>
+      <label class="route-units">Route units
+        <select id="guidanceUnits">
+          <option value="imperial">Miles · mph</option>
+          <option value="metric">Kilometers · km/h</option>
+        </select>
+      </label>
       <label class="enable-voice"><input id="gpsVoice" type="checkbox"> Spoken directions</label>
 <details class="nav-voice-settings" open><summary>Voice settings <span>AI-generated</span></summary>
 <div class="button-row"><strong id="gpsVoiceInteraction">Listen only</strong>

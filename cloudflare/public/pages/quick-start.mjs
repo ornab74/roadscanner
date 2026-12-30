@@ -5,7 +5,7 @@ const steps = [
     title:'Choose a route or a scene',
     body:'Use Route to plan between two points. Use Scene scan to assess road conditions you’ve observed at one location.',
     tips:[
-      'Type an address, press Enter and select a search result. You can also type latitude, longitude or use a map pin.',
+      'Search for an address or enter coordinates. To set a pin, tap the map or move it under the center target and confirm.',
       'For a scene, mark A where you observed the conditions. A destination name is enough for B.'
     ]
   },
@@ -23,14 +23,14 @@ const steps = [
     tips:[
       'If a request is interrupted, choose Check pending scan to reuse the original request.',
       'Select a colored section to read its caution estimate and explanation. Gray means the score is unknown.',
-      'Reopen saved results from History without using another scan.'
+      'Browse History without losing your drafts. Route and Scene scan each keep a separate draft until you reload or leave this page.'
     ]
   },
   {
     title:'Preview before traveling',
     body:'Open guidance on a matched route to step through the proposal without sharing your current location.',
     tips:[
-      'Start guidance requests GPS access. Keep the planner visible. Guidance pauses if the signal is weak or you leave the route.',
+      'Choose miles or kilometers in Guidance settings. Start guidance requests GPS access. Keep the planner visible. Turn cues pause if the signal is weak or you leave the route.',
       'Check the proposed turns, restrictions and access yourself. Follow posted signs. Stop somewhere safe before using the controls.'
     ]
   }

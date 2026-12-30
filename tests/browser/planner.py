@@ -27,7 +27,7 @@ TILE = '''<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256">
 GPS = """
 window.fixes = [];
 window.stopped = [];
-Object.defineProperty(navigator,'geolocation',{value:{
+Object.defineProperty(navigator,'geolocation',{configurable:true,value:{
   getCurrentPosition:(ok,error)=>{window.locate=ok;window.deny=error;},
   watchPosition:(ok,error)=>fixes.push({ok,error})-1,
   clearWatch:id=>stopped.push(id)
@@ -311,6 +311,10 @@ def guidance(browser, width, height):
     p.click('#gpsStart')
     p.evaluate('fixes.at(-1).error({code:1})')
     expect(p.locator('#gpsInstruction')).to_contain_text('denied')
+    p.click('#returnToPreview')
+    expect(p.locator('#gpsSignal')).to_have_text('Route preview')
+    expect(p.locator('#gpsStart')).to_be_focused()
+    assert p.evaluate('fixes.length') == 2
     p.click('#gpsStart')
     p.evaluate('fix(-73.984,40.755)')
     expect(p.locator('#gpsSignal')).to_have_text('Near mapped endpoint')
@@ -509,6 +513,37 @@ def vehicle_and_images(browser):
     p.set_input_files('#contextImages',{'name':'view.png','mimeType':'image/png','buffer':png})
     expect(p.locator('#imageCount')).to_have_text('1 / 2')
     p.click('#captureEndpoint')
+    expect(p.locator('#imageCount')).to_have_text('2 / 2')
+    expect(p.locator('#contextImages')).to_be_disabled()
+    expect(p.locator('#notesBudget')).to_contain_text('Shorten notes')
+    expect(p.locator('#optionsSummary')).to_have_text('Shorten notes')
+    expect(p.locator('#imageWarning')).to_be_hidden()
+    p.click('#swapPoints')
+    expect(p.locator('#imageWarning')).to_be_visible()
+    p.click('#endpointVision summary')
+    expect(p.locator('#imageCount')).to_have_text('Check pins')
+    p.click('#swapPoints')
+    expect(p.locator('#imageCount')).to_have_text('2 / 2')
+    p.click('#endpointVision summary')
+    expect(p.locator('#imageWarning')).to_be_hidden()
+    p.locator('#imagePreviews button').first.click()
+    expect(p.locator('#imageHeading')).to_have_text('Upload · 1 of 2')
+    expect(p.locator('#locateImage')).to_be_hidden()
+    p.keyboard.press('ArrowRight')
+    expect(p.locator('#imageHeading')).to_have_text('Map capture · 2 of 2')
+    p.click('#zoomImage')
+    expect(p.locator('#zoomImage')).to_have_attribute('aria-pressed','true')
+    assert p.locator('#imageCanvas').evaluate('c=>c.scrollWidth > c.clientWidth || c.scrollHeight > c.clientHeight')
+    p.click('#zoomImage')
+    app.shot('image-viewer')
+    p.click('#locateImage')
+    expect(p.locator('#imageDialog')).to_be_hidden()
+    p.locator('#imagePreviews button').first.click()
+    p.click('#removeImage')
+    expect(p.locator('#imagePreviews button')).to_have_count(1)
+    expect(p.locator('#imagePreviews button')).to_contain_text('Map capture')
+    expect(p.locator('#contextImages')).to_be_enabled()
+    p.click('#undoRemove')
     expect(p.locator('#imageCount')).to_have_text('2 / 2')
     expect(p.locator('#contextImages')).to_be_disabled()
     p.click('#analyzeRoute')
